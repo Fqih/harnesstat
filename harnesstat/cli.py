@@ -1,18 +1,13 @@
 import argparse
 import json
+import os
 import sys
 
-from . import __version__, db, ingest, report
+from . import __version__, db, ingest, profile, report, term
 
 PRESETS = {"today": 1, "week": 7, "month": 30}
+COMMON = (("--tool", {"choices": list(ingest.SOURCES)}), ("--no-ingest", {"action": "store_true", "help": "skip refreshing from logs first"}))
 BY = {"tool": "tools", "model": "models", "project": "projects"}
-
-
-def human(n):
-    for unit in ("", "K", "M", "B"):
-        if abs(n) < 1000 or unit == "B":
-            return f"{n:.0f}" if not unit else f"{n:.1f}{unit}"
-        n /= 1000
 
 
 def run_ingest(conn, quiet=False):
@@ -31,30 +26,28 @@ def table(data, by):
     if by == "day":
         rows = {}
         for r in data["daily"]:
-            t = rows.setdefault(r["day"], dict(n=0, in_tok=0, out_tok=0, cache_read=0, cache_write=0, cost=0))
+            t = rows.setdefault(r["day"], {k: 0 for k in ("n", "in_tok", "out_tok", "cache_read", "cache_write", "cost")})
             for k in t:
                 t[k] += r[k]
         rows = dict(sorted(rows.items()))
     else:
         rows = dict(sorted(data[BY[by]].items(), key=lambda kv: -(kv[1]["in_tok"] + kv[1]["out_tok"])))
-    print(f"{by:<28} {'reqs':>7} {'in':>8} {'out':>8} {'cache_r':>9} {'cache_w':>9} {'cost$':>9}")
-    tot = dict(n=0, in_tok=0, out_tok=0, cache_read=0, cache_write=0, cost=0)
-    for k, t in rows.items():
-        print(f"{str(k)[:28]:<28} {t['n']:>7} {human(t['in_tok']):>8} {human(t['out_tok']):>8} "
-              f"{human(t['cache_read']):>9} {human(t['cache_write']):>9} {t['cost']:>9.2f}")
-        for c in tot:
-            tot[c] += t[c]
-    print(f"{'TOTAL':<28} {tot['n']:>7} {human(tot['in_tok']):>8} {human(tot['out_tok']):>8} "
-          f"{human(tot['cache_read']):>9} {human(tot['cache_write']):>9} {tot['cost']:>9.2f}")
-    if data["unpriced_models"]:
-        print(f"\nunpriced (cost excludes): {', '.join(data['unpriced_models'])} -> add to pricing.toml")
+    print(term.render_table(rows, by, data["unpriced_models"], term.color_on()))
+
+
+def window_label(days):
+    return {None: "all time", 1: "today", 7: "last 7 days", 30: "last 30 days"}.get(days, f"last {days} days")
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="harnesstat", description="Unified usage stats for AI coding harnesses.")
     ap.add_argument("--version", action="version", version=__version__)
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub = ap.add_subparsers(dest="cmd", metavar="{profile,today,week,month,report,ingest,serve}")
     sub.add_parser("ingest", help="read harness logs into the local database")
+    pf = sub.add_parser("profile", help="your character card (default)")
+    pf.add_argument("--days", type=int, default=0, help="window in days, 0 = all time")
+    pf.add_argument("--json", action="store_true")
+    pf.add_argument("--no-ingest", action="store_true")
     for name in (*PRESETS, "report"):
         p = sub.add_parser(name, help=f"usage report ({name})")
         if name == "report":
@@ -67,15 +60,32 @@ def main(argv=None):
     s.add_argument("--port", type=int, default=8787)
     s.add_argument("--no-ingest", action="store_true")
     a = ap.parse_args(argv)
+    if a.cmd is None:
+        a = ap.parse_args(["profile"])
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    if os.name == "nt":
+        os.system("")  # enables ANSI escapes in the Windows console
 
     conn = db.connect()
     if a.cmd == "ingest":
         run_ingest(conn)
+    elif a.cmd == "profile":
+        if not a.no_ingest:
+            run_ingest(conn, quiet=True)
+        data = report.summary(conn, a.days or None)
+        card = profile.build(data)
+        if a.json:
+            json.dump(card, sys.stdout, indent=2)
+            print()
+        else:
+            print(term.render_card(card, window_label(a.days or None), term.color_on()))
     elif a.cmd == "serve":
         from .server import serve
         if not a.no_ingest:
             run_ingest(conn, quiet=True)
-        serve(a.port)
+        serve(a.port, ingest=not a.no_ingest)
     else:
         if not a.no_ingest:
             run_ingest(conn, quiet=True)

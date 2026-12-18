@@ -1,8 +1,12 @@
 # harnesstat
 
-One place for usage stats across your AI coding harnesses: **Claude Code**, **Codex**, **opencode** and **Antigravity CLI (agy)**.
+**Your AI coding stats as a character sheet.** One place for usage across Claude Code, Codex, opencode and Antigravity CLI: level, XP, attributes, badges, and a story card you can post.
 
-It reads the logs each tool already writes locally, normalizes them into a single SQLite database, and gives you a CLI, a JSON interface any agent can call, and a local web dashboard. No dependencies beyond Python 3.11+, nothing leaves your machine.
+<p align="center"><img src="docs/story-card.png" alt="Story card: level 37 Daylight Token Tamer" width="300"></p>
+
+It reads the logs each tool already writes locally, merges them into one SQLite database, and gives you a terminal card, a JSON CLI any agent can call, and a local dashboard. No dependencies beyond Python 3.11+. Nothing leaves your machine.
+
+<p align="center"><img src="docs/dashboard.png" alt="harnesstat dashboard" width="760"></p>
 
 ## Install
 
@@ -31,18 +35,33 @@ Upgrading from `ai-usage` (0.1.x)? Running `install.sh` migrates the database, c
 ## Use
 
 ```bash
-harnesstat ingest                 # refresh the database from the logs
-harnesstat today                  # also: week, month
+harnesstat                      # your character card (same as `harnesstat profile`)
+harnesstat serve                # dashboard at http://127.0.0.1:8787, with the story card maker
+harnesstat today                # also: week, month
 harnesstat report --days 90 --by model
-harnesstat week --json            # machine-readable, for agents and scripts
-harnesstat serve                  # dashboard at http://127.0.0.1:8787
+harnesstat week --json          # machine-readable, for agents and scripts
+harnesstat ingest               # refresh the database from the logs
 ```
 
-`--by` accepts `tool`, `model`, `day` or `project`; `--tool` filters to one harness. Reports refresh from the logs first unless `--no-ingest` is given.
+`--by` accepts `tool`, `model`, `day` or `project`; `--tool` filters to one harness. Commands refresh from the logs first unless `--no-ingest` is given.
 
-### Dashboard
+### Story card
 
-Daily stacked chart per tool, per-model and per-project breakdowns, a weekday x hour activity heatmap and the top sessions. It binds to `127.0.0.1` only and rejects foreign `Host` headers.
+Open the dashboard, type a name in the top bar, press **Make story card**, then **Save PNG** or **Copy image**. It is 1080 x 1920, sized for Instagram, TikTok and WhatsApp stories. The card only holds totals: project names and file paths are never drawn on it. The dashboard also has a **Hide project names** switch for screenshots of the logbook.
+
+### How the game works
+
+| thing | rule |
+| --- | --- |
+| XP | input tokens + 4 x output tokens + cache tokens / 100 |
+| Level | `floor(sqrt(XP / 25000))`, so each level costs more than the last |
+| Rarity | common, rare from level 10, epic from 25, legendary from 50 |
+| Title | peak working hours ("Night-Owl", "Early-Bird", "Daylight", "Dusk") + a rank from "Prompt Rookie" to "Archmage of Tokens" |
+| Class | follows your biggest harness: Claude Archmage, Codex Artificer, opencode Ranger, agy Navigator |
+| Attributes | Output, Context, Stamina (longest streak), Range (models and harnesses used), Grind (requests), each 0 to 100 |
+| Badges | 12 unlockable, such as Marathoner (7-day streak), Night shift, Novelist (1 novel of output) and Cache hoarder |
+
+A "novel" is 120,000 output tokens. Change the window with the dropdown (all time, last year, 90, 30 or 7 days) and your character follows it.
 
 ### Letting every harness see it
 
@@ -72,6 +91,7 @@ Database: `~/.local/share/harnesstat/usage.db` (`$HARNESSTAT_DB` to override). O
 ```bash
 python -m unittest discover -s tests -t .
 python -m harnesstat report --days 7
+PYTHONPATH=. HARNESSTAT_DB=/tmp/demo.db python scripts/seed_demo.py   # synthetic data for screenshots
 ```
 
 ## License

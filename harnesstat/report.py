@@ -58,6 +58,11 @@ def fold(rows, key):
     return acc
 
 
+def session_count(conn, days, tool):
+    where, args = _where(days, tool)
+    return conn.execute(f"SELECT count(DISTINCT tool || '|' || session_id) FROM events {where}", args).fetchone()[0]
+
+
 def summary(conn, days=None, tool=None):
     base = groups(conn, days, tool, ("day", "tool", "model"))
     sessions = fold(groups(conn, days, tool, ("session", "tool", "project")), "session")
@@ -66,6 +71,7 @@ def summary(conn, days=None, tool=None):
     unpriced = sorted({m for t in fold(base, "tool").values() for m in t["unpriced"]})
     return {
         "days": days,
+        "session_count": session_count(conn, days, tool),
         "tools": {k: _plain(v) for k, v in fold(base, "tool").items()},
         "models": {k or "?": _plain(v) for k, v in fold(base, "model").items()},
         "daily": [{**{k: r[k] for k in ("day", "tool", "model") + SUMS[:-1]}, "cost": r["cost"] or 0} for r in base],

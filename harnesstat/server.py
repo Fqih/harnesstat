@@ -4,14 +4,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import db, report
+from . import db, profile, report
 from .cli import run_ingest
 
 INDEX = Path(__file__).parent / "web" / "index.html"
 REFRESH_SECONDS = 60
 
 
-def make_handler(port):
+def make_handler(port, ingest=True):
     allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
     lock, last = threading.Lock(), [0.0]
 
@@ -32,15 +32,17 @@ def make_handler(port):
                 return self._send(200, INDEX.read_bytes(), "text/html; charset=utf-8")
             if url.path == "/api/data":
                 q = parse_qs(url.query)
-                days = int((q.get("days") or ["30"])[0]) or None
+                days = int((q.get("days") or ["0"])[0]) or None
                 tool = (q.get("tool") or [""])[0] or None
                 conn = db.connect()
                 with lock:
                     import time
-                    if time.time() - last[0] > REFRESH_SECONDS:
+                    if ingest and time.time() - last[0] > REFRESH_SECONDS:
                         run_ingest(conn, quiet=True)
                         last[0] = time.time()
-                body = json.dumps(report.summary(conn, days, tool)).encode()
+                data = report.summary(conn, days, tool)
+                data["profile"] = profile.build(data)
+                body = json.dumps(data).encode()
                 conn.close()
                 return self._send(200, body, "application/json")
             self._send(404, b"not found", "text/plain")
@@ -51,8 +53,8 @@ def make_handler(port):
     return Handler
 
 
-def serve(port=8787):
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(port))
+def serve(port=8787, ingest=True):
+    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(port, ingest))
     print(f"harnesstat dashboard: http://127.0.0.1:{port}  (Ctrl+C to stop)")
     try:
         srv.serve_forever()
