@@ -41,7 +41,12 @@ migrate_legacy() {  # this project was called ai-usage before 0.2.0
 if [ "$uninstall" = 1 ]; then
   systemctl --user disable --now harnesstat.timer 2>/dev/null || true
   rm -f "$UNIT_DIR/harnesstat.timer" "$UNIT_DIR/harnesstat.service" "$BIN_DIR/harnesstat"
-  for f in "${AGENT_FILES[@]}"; do strip_block "$f"; done
+  hs="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
+  [ -d "$hs/harnesstat" ] || hs="$SRC_DIR"
+  for f in "${AGENT_FILES[@]}"; do
+    [ -f "$f" ] || continue
+    PYTHONPATH="$hs${PYTHONPATH:+:$PYTHONPATH}" python3 -m harnesstat.agentnote --remove "$f" || true  # it reports its own failures
+  done
   [ -d "$SRC_DIR/.git" ] && rm -rf "$SRC_DIR"
   echo "removed. database and config kept: ~/.local/share/harnesstat, $CONF_DIR"
   exit 0
