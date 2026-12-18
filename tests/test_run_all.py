@@ -1,4 +1,5 @@
 import contextlib
+import gc
 import io
 import os
 import re
@@ -7,6 +8,7 @@ import sys
 import tempfile
 import types
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -211,6 +213,27 @@ class RealSourcesTest(Base):
     def test_missing_database_and_agy_root_are_unused(self):
         with self.env(data="nope", agy="nope"):
             self.assertEqual(self.run_all({"opencode": opencode, "agy": agy}), {"opencode": "unused", "agy": "unused"})
+
+    def test_opencode_closes_its_connection_when_the_query_fails(self):
+        path = self.tmp / "data/opencode/opencode.db"
+        path.parent.mkdir(parents=True)
+        sqlite3.connect(path).close()  # valid database without the message table, so the query raises
+        opened = []
+        real = sqlite3.connect
+
+        def spy(*a, **kw):
+            opened.append(real(*a, **kw))
+            return opened[-1]
+
+        with self.env(data="data"), mock.patch.object(opencode.sqlite3, "connect", spy), \
+                warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            self.assertEqual(self.run_all({"opencode": opencode}), {"opencode": "err"})
+            gc.collect()
+        self.assertEqual(len(opened), 1)
+        with self.assertRaises(sqlite3.ProgrammingError):  # closed connections refuse to run anything
+            opened[0].execute("SELECT 1")
+        self.assertEqual([w for w in caught if issubclass(w.category, ResourceWarning)], [])
 
 
 class RedactionTest(Base):
