@@ -160,7 +160,7 @@ def main(argv=None):
     b.add_argument("--days", type=days_arg, default=7, help=f"trailing calendar days, today included (1-{brief.MAX_DAYS})")
     b.add_argument("--refresh", action="store_true", help="ingest first (default: read the stored snapshot)")
     s = sub.add_parser("serve", help="local web dashboard")
-    s.add_argument("--port", type=int, default=8787)
+    s.add_argument("--port", type=int, default=None, help="default 8787, or a free port if that one is busy")
     s.add_argument("--no-ingest", action="store_true")
     a = ap.parse_args(argv)
     if hasattr(a, "no_ingest"):
