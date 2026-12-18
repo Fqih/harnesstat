@@ -49,7 +49,7 @@ def run_all(conn, quiet=False):
                 n = mod.scan(conn) if _readable(mod) else None
         except Exception as exc:  # never KeyboardInterrupt: Ctrl-C must stop the run
             results[name] = "err"
-            print(f"{name}: error: {exc}", file=sys.stderr)
+            print(f"{name}: {type(exc).__name__}", file=sys.stderr)  # type only: messages can carry paths
             continue
         results[name] = "unused" if n is None else "ok"
         if not quiet:

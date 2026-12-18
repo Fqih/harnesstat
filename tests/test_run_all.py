@@ -82,7 +82,7 @@ class RollbackTest(Base):
         self.assertRegex(meta["err:a"], ISO)  # recorded after the rollback, so it survived
         self.assertRegex(meta["ok:b"], ISO)
         self.assertFalse([v for v in meta.values() if "boom" in v or "secret" in v or "/" in v])
-        self.assertIn("a: error", self.err.getvalue())
+        self.assertEqual("a: RuntimeError\n", self.err.getvalue())
 
     def test_real_parser_helpers_do_not_commit_so_rollback_is_real(self):
         base = self.tmp / "claude"
@@ -211,6 +211,16 @@ class RealSourcesTest(Base):
     def test_missing_database_and_agy_root_are_unused(self):
         with self.env(data="nope", agy="nope"):
             self.assertEqual(self.run_all({"opencode": opencode, "agy": agy}), {"opencode": "unused", "agy": "unused"})
+
+
+class RedactionTest(Base):
+    def test_stderr_has_only_tool_and_exception_type(self):
+        secrets = ("/home/x/secret", "C:\\Users\\x")
+        for secret in secrets:
+            with self.subTest(secret=secret):
+                self.run_all({"claude": source("claude", raises=PermissionError(13, "denied", secret)),
+                              "codex": source("codex", raises=ValueError(f"bad {secret}"))})
+                self.assertEqual(self.err.getvalue(), "claude: PermissionError\ncodex: ValueError\n")
 
 
 class NormalizationTest(Base):
