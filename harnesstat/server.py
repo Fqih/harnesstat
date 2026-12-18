@@ -1,5 +1,6 @@
 import errno
 import json
+import socketserver
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -61,6 +62,13 @@ class _Server(ThreadingHTTPServer):
     # http.server.HTTPServer switches allow_reuse_address on. On Windows SO_REUSEADDR lets a second socket
     # bind a port that is already in use, so a busy port would never raise EADDRINUSE there.
     allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self):
+        # HTTPServer.server_bind also calls socket.getfqdn(host), a reverse DNS lookup that can stall for tens of
+        # seconds. Nothing here reads server_name, so bind through TCPServer directly (not super()) and set both.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = HOST
+        self.server_port = self.server_address[1]
 
 
 def _bind(port):

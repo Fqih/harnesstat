@@ -44,6 +44,8 @@ harnesstat week --json          # machine-readable, for agents and scripts
 harnesstat ingest               # refresh the database from the logs
 ```
 
+`harnesstat serve` does not perform reverse DNS lookups at startup. It binds to `127.0.0.1` only, and the URL it prints uses that address. The Host header allowlist accepts `localhost:<port>` and `127.0.0.1:<port>`.
+
 `--by` accepts `tool`, `model`, `day` or `project`; `--tool` filters to one harness. Commands refresh from the logs first unless `--no-ingest` is given.
 
 If the reader of the output goes away (`harnesstat | head`), the ledger and `brief` stop quietly with exit code 0. Other commands, such as `report` and `week`, do not handle that and may print a Python error.

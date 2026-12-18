@@ -120,10 +120,23 @@ class PortTest(Serving):
         self.addCleanup(srv.server_close)
         self.assertEqual(srv.server_address[0], "127.0.0.1")
 
-    def test_windows_gets_exclusive_binding_and_server_bind_is_not_overridden(self):
+    def test_windows_gets_exclusive_binding(self):
         self.assertTrue(HTTPServer.allow_reuse_address)  # the assumption behind the subclass
         self.assertEqual(server._Server.allow_reuse_address, sys.platform != "win32")
-        self.assertNotIn("server_bind", vars(server._Server))
+
+    def test_startup_never_does_a_reverse_dns_lookup(self):
+        with mock.patch.object(socket, "getfqdn", side_effect=AssertionError("reverse DNS lookup")) as lookup, \
+                mock.patch.object(server, "DEFAULT_PORT", 0):
+            out, err, code, replies = self.serve(server.serve, [("/", lambda p: f"127.0.0.1:{p}")])
+        self.assertTrue(URL_LINE.match(out), out)
+        self.assertEqual((err, code, [s for s, _ in replies]), ("", None, [200]))
+        lookup.assert_not_called()
+
+    def test_server_name_and_port_are_set_without_the_lookup(self):
+        with mock.patch.object(socket, "getfqdn", side_effect=AssertionError), mock.patch.object(server, "DEFAULT_PORT", 0):
+            srv = server.open_server()
+        self.addCleanup(srv.server_close)
+        self.assertEqual((srv.server_name, srv.server_port), ("127.0.0.1", srv.server_address[1]))
 
     def test_a_second_bind_on_a_listening_port_fails_with_eaddrinuse_here(self):
         busy = self.occupy()
