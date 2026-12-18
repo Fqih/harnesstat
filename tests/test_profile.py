@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from harnesstat import profile
+from harnesstat import cli, profile, term  # noqa: F401  (importing cli catches syntax newer than 3.11)
 
 
 def summary(**over):
@@ -49,6 +49,15 @@ class ProfileTest(unittest.TestCase):
         p = profile.build(summary())
         self.assertAlmostEqual(sum(m["share"] for m in p["party"]), 1.0)
         self.assertTrue(all(0 <= v <= 100 for v in p["attributes"].values()))
+
+    def test_terminal_card_and_table_render(self):
+        p = profile.build(summary())
+        for on in (False, True):
+            card = term.render_card(p, "all time", on)
+            self.assertIn("claude", card)
+            self.assertIn("LV", card)
+        rows = {"claude": summary()["tools"]["claude"]}
+        self.assertIn("total", term.render_table(rows, "tool", ["x"], False))
 
 
 if __name__ == "__main__":

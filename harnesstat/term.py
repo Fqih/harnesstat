@@ -54,7 +54,7 @@ def render_card(p, window, on=True):
     lines = [
         f"{paint('harnesstat', 255, True, on)}{' ' * (W - 10 - len(window))}{dim(window, on)}",
         "",
-        f"{chip(f'LV {p['level']}', rc, on)}  {paint(p['title'], 255, True, on)}",
+        chip("LV " + str(p["level"]), rc, on) + "  " + paint(p["title"], 255, True, on),
         dim(f"{p['rarity']} {p['class'].lower()}  ·  {s['active_days']} active days  ·  {s['sessions']} sessions", on),
         "",
         f"{dim('xp', on)}  {bar(xp_frac, 30, rc, on)}  {human(p['xp'])} {dim('/', on)} {human(p['xp_next'])}",
@@ -69,8 +69,9 @@ def render_card(p, window, on=True):
     lines += ["", dim("party", on)]
     for m in p["party"]:
         c = TOOL_COLOR.get(m["tool"], 250)
-        lines.append(f"{paint(f'{m['tool']:<9}', c, True, on)} {dim(f'{m['class']:<10}', on)} lv {m['level']:<3} "
-                     f"{bar(m['share'], 14, c, on)} {m['share'] * 100:>3.0f}%  {human(m['n'])} req")
+        name, klass = paint(m["tool"].ljust(9), c, True, on), dim(m["class"].ljust(10), on)
+        lines.append(f"{name} {klass} lv {m['level']:<3} {bar(m['share'], 14, c, on)} "
+                     f"{m['share'] * 100:>3.0f}%  {human(m['n'])} req")
     best = f"best {s['longest_streak']}d"
     lines += [
         "",
@@ -98,7 +99,8 @@ def render_table(rows, label, unpriced, on=True):
     for name, t in rows.items():
         c = TOOL_COLOR.get(name, 250)
         share = (t["in_tok"] + t["out_tok"]) / fresh
-        out.append(f"{paint(f'{str(name)[:23]:<24}', c, on=on)}{t['n']:>8}{human(t['in_tok']):>9}{human(t['out_tok']):>9}"
+        label = paint(str(name)[:23].ljust(24), c, on=on)
+        out.append(f"{label}{t['n']:>8}{human(t['in_tok']):>9}{human(t['out_tok']):>9}"
                    f"{human(t['cache_read'] + t['cache_write']):>9}{t['cost']:>9.2f}  {bar(share, 10, c, on)}")
     out.append(f"{paint('total'.ljust(24), 255, True, on)}{total['n']:>8}"
                f"{human(total['in_tok']):>9}{human(total['out_tok']):>9}"
