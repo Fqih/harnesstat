@@ -225,10 +225,35 @@ class LastRunTest(Base):
         self.assertIsNone(db.last_run(self.conn))
         self.assertEqual(self.build()["status"], "stale")
 
-    def test_no_events_and_an_old_run_is_stale(self):
-        db.record_run(self.conn, {"claude": "unused"}, now=NOW - timedelta(hours=9))
+    def test_no_events_never_age_the_data_whatever_the_last_run_says(self):
+        old = NOW - timedelta(hours=10)
+        for results, status, answer in (({"claude": "unused"}, "ok", "No supported logs found."),
+                                        ({"claude": "ok", "codex": "err"}, "partial", "partial: codex failed. No supported logs found."),
+                                        ({"claude": "err", "codex": "err"}, "not_initialized", "ingest failed: claude, codex")):
+            with self.subTest(results=results):
+                self.conn.execute("DELETE FROM meta")
+                db.record_run(self.conn, results, now=old)
+                self.conn.commit()
+                out = self.build()
+                self.assertEqual((out["status"], out["answer"]), (status, answer))
+                self.assertNotIn("old", out["answer"])
+                self.assertNotIn("stale", out["answer"].lower())
+
+    def test_events_with_no_last_ingest_say_the_age_is_unknown_and_invent_none(self):
+        self.seed([ev("claude", "1", in_tok=5)], ingested=None)
+        out = self.build()
+        self.assertEqual((out["status"], out["answer"]), ("stale", "claude 100% (recorded tokens). Data age unknown; run harnesstat brief --refresh."))
+        db.record_run(self.conn, {"claude": "unused", "agy": "err"}, now=NOW)  # a run happened, but no success to date the data by
         self.conn.commit()
-        self.assertEqual(self.build()["status"], "stale")
+        out = self.build()
+        self.assertEqual(out["answer"], "partial: agy failed; data age unknown. claude 100% (recorded tokens). Run harnesstat brief --refresh.")
+        self.assertNotIn("never", out["answer"])
+
+    def test_events_age_comes_from_last_ingest_only(self):
+        self.seed([ev("claude", "1", in_tok=5)], ingested=NOW - timedelta(hours=9), results={"claude": "ok", "agy": "err"})
+        db.record_run(self.conn, {"agy": "err"}, now=NOW)  # a fresh run that succeeded nowhere must not make the data look new
+        self.conn.commit()
+        self.assertEqual(self.build()["answer"], "partial: agy failed; data 9h old. claude 100% (recorded tokens). Run harnesstat brief --refresh.")
 
     def test_last_run_is_never_in_the_output(self):
         self.seed([ev("claude", "1", in_tok=5)])

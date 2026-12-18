@@ -77,7 +77,7 @@ def notes(failures, last, now, check_age=True):
     if not check_age:
         pass
     elif age is None:
-        parts.append("never ingested")
+        parts.append("data age unknown")
     elif age > STALE_AFTER:
         parts.append(f"data {int(age.total_seconds() // 3600)}h old")
     return "; ".join(parts)
@@ -88,6 +88,8 @@ def _answer(body, failures, last, now, stale):
         return f"{notes(failures, last, now)}. {body}. Run harnesstat brief --refresh."
     if failures:
         return f"partial: {', '.join(failures)} failed. {body}"
+    if stale and last is None:
+        return f"{body}. Data age unknown; run harnesstat brief --refresh."
     if stale:
         return f"{body}. Data is stale (last ingest {last}); run harnesstat brief --refresh."
     return body
@@ -104,9 +106,10 @@ def build(conn, days, now):
     all_failed = db.latest_run_failed_everywhere(conn)
     if not event_count and (db.last_run(conn) is None or all_failed):
         return _not_initialized(failures if all_failed else ())
-    seen = last if event_count else db.last_run(conn)  # with no events, "when did we last look" is the last run
-    age = _age(seen, now)
-    stale = age is None or age > STALE_AFTER
+    # last_run only tells "ran at all" from "never ran". Freshness is the age of the last ingest that
+    # succeeded, and with no events there is nothing that could be old.
+    age = _age(last, now)
+    stale = bool(event_count) and (age is None or age > STALE_AFTER)
     status = "partial" if failures else "stale" if stale else "ok"
 
     end = _today(now)
@@ -150,7 +153,7 @@ def build(conn, days, now):
         "requests_only": dict(sorted(requests_only.items())),
         "cost": {"status": cost_status, "usd": usd},
         "unpriced_models": unpriced,
-        "answer": _answer(body, failures, seen, now, stale),
+        "answer": _answer(body, failures, last, now, stale),
     }
 
 

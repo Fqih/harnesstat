@@ -205,6 +205,21 @@ class StatusLineTest(Base):
                                      "  opencode  ~/.local/share/opencode/opencode.db", "  agy       ~/.gemini/antigravity-cli"])
         self.assertNotIn("Next:", text)
 
+    def test_no_event_screens_show_no_age_whatever_the_last_run_says(self):
+        old = NOW - timedelta(hours=10)
+        for results in ({"claude": "unused"}, {"claude": "ok", "codex": "err"}, {"claude": "err"}):
+            with self.subTest(results=results):
+                self.conn.execute("DELETE FROM meta")
+                db.record_run(self.conn, results, now=old)
+                self.conn.commit()
+                text = ledger.render(brief.build(self.conn, 7, NOW), NOW, "utf-8", locations=lambda: LOCATIONS)[0]
+                self.assertNotIn("old", text)
+                self.assertNotIn("never ingested", text)
+
+    def test_events_with_no_last_ingest_show_unknown_age(self):
+        self.seed([ev("claude", "1", in_tok=5)], ingested=None)
+        self.assertEqual(self.lines()[1], "data age unknown")
+
     def test_all_sources_failed_prints_the_answer_not_the_no_logs_message(self):
         db.record_run(self.conn, {"claude": "err", "codex": "err"}, now=NOW)
         self.conn.commit()
