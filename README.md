@@ -32,23 +32,38 @@ Options (pass with `bash -s -- ...`, or run `./install.sh` from a clone):
 
 Upgrading from `ai-usage` (0.1.x)? Running `install.sh` migrates the database, config, timer and agent notes.
 
-
 ## Upgrading from 0.3
 
 Pause the ingest timer and back up the SQLite database before running v0.4.0 for the first time. This version migrates the database schema automatically when the database is opened by the first harnesstat command.
 
-1. **Pause the timer.** Linux: `systemctl --user stop harnesstat.timer`. macOS and Windows have no timer yet, so there is nothing to pause.
-2. **Back up the database** before any harnesstat command from the new version. The database is `$HARNESSTAT_DB` if set, else `$XDG_DATA_HOME/harnesstat/usage.db` if set, else `~/.local/share/harnesstat/usage.db`. The same default applies on every OS, so on Windows it is `%USERPROFILE%\.local\share\harnesstat\usage.db`. Write to a new file and never overwrite an older backup:
+1. **Pause the timer.** Linux: run `systemctl --user list-timers` and stop whichever of these exists: `systemctl --user stop harnesstat.timer`, or, from a very old install, `systemctl --user stop ai-usage.timer`. Do not assume the legacy one is present. macOS and Windows have no timer yet, so there is nothing to pause.
+2. **Back up the database** before any harnesstat command from the new version. The database is `$HARNESSTAT_DB` if set, else `$XDG_DATA_HOME/harnesstat/usage.db` if set, else `~/.local/share/harnesstat/usage.db`. The same default applies on every OS, so on Windows it is `%USERPROFILE%\.local\share\harnesstat\usage.db` (read from the code, not run on Windows).
 
-   ```bash
-   python3 -c "import sqlite3,sys;s=sqlite3.connect(sys.argv[1]);d=sqlite3.connect(sys.argv[2]);s.backup(d);print(d.execute('PRAGMA integrity_check').fetchone()[0]);d.close();s.close()" DB_PATH BACKUP_PATH
+   Save this as `backup.py`. It opens the database read-only first, refuses to overwrite an existing backup, and removes the new file if the copy fails:
+
+   ```python
+   import os, sqlite3, sys
+   from pathlib import Path
+   src, dst = sys.argv[1:3]
+   s = sqlite3.connect(Path(src).resolve().as_uri() + "?mode=ro", uri=True)
+   open(dst, "xb").close()   # fails if dst already exists; never overwrites a backup
+   d = sqlite3.connect(dst)
+   try:
+       s.backup(d)
+   except Exception as e:
+       d.close(); s.close(); os.unlink(dst)
+       raise SystemExit("backup failed: " + type(e).__name__)
+   r = d.execute("PRAGMA integrity_check").fetchone()[0]
+   print(r); d.close(); s.close()
+   sys.exit(r != "ok")
    ```
 
-   It must print `ok`. Anything else: stop and do not upgrade.
+   Run it with a new backup name: `python3 backup.py DB_PATH BACKUP_PATH` (on Windows use `py` or `python` instead of `python3`). It must print `ok`. Anything else: stop and do not upgrade.
 3. **Upgrade** and run harnesstat.
-4. **Re-enable the timer.** Linux: `systemctl --user start harnesstat.timer`.
+4. **Re-enable the timer.** Linux: start the same timer you stopped, for example `systemctl --user start harnesstat.timer`.
 
 The migration is additive: one new column (`events.offset_minutes`, filled in for existing rows) and one new table (`meta`). It cannot be cleanly undone. The backup is the only way back to the 0.3 schema.
+
 ## Use
 
 ```bash
