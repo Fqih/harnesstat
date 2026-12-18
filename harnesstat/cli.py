@@ -5,9 +5,10 @@ import sqlite3
 import sys
 from datetime import datetime, timezone
 
-from . import __version__, brief, db, ingest, profile, report, term
+from . import __version__, brief, db, ingest, ledger, profile, report, term
 
 PRESETS = {"today": 1, "week": 7, "month": 30}
+LEDGER_DAYS = 7
 COMMON = (("--tool", {"choices": list(ingest.SOURCES)}), ("--no-ingest", {"action": "store_true", "help": "skip refreshing from logs first"}))
 BY = {"tool": "tools", "model": "models", "project": "projects"}
 
@@ -55,6 +56,55 @@ def run_brief(a):
         sys.exit(1)
 
 
+def source_locations():
+    return {name: mod.locations() for name, mod in ingest.SOURCES.items()}
+
+
+def mark_onboarded():
+    try:
+        conn = db.connect()
+    except sqlite3.Error:
+        return
+    try:
+        db.meta_set(conn, "onboarded", "1")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def run_ledger(a):
+    """The default screen: ingest, build the 7-day brief, print it. Only a real print marks onboarding."""
+    conn, onboarded = None, False
+    try:
+        if not a.top_no_ingest:
+            writer = db.connect()
+            try:
+                ingest.run_all(writer, quiet=True)
+            finally:
+                writer.close()
+        now = datetime.now(timezone.utc)
+        conn = db.connect_ro()
+        doc = brief.build(conn, LEDGER_DAYS, now)
+        onboarded = bool(conn and db.meta_get(conn, "onboarded"))
+    except sqlite3.Error as exc:  # the exception text can name the database file
+        doc = brief.unreadable(exc)
+    finally:
+        if conn:
+            conn.close()
+    if doc["status"] == "error":
+        print(doc["answer"], file=sys.stderr)
+        sys.exit(1)
+    text, first_run = ledger.render(doc, now, sys.stdout.encoding, first_run=sys.stdout.isatty() and not onboarded,
+                                    locations=source_locations)
+    try:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+    except BrokenPipeError:  # `harnesstat | head`: the reader left, nothing was shown
+        return
+    if first_run and not a.top_no_ingest:  # --no-ingest stays read-only
+        mark_onboarded()
+
+
 def window_label(days):
     return {None: "all time", 1: "today", 7: "last 7 days", 30: "last 30 days"}.get(days, f"last {days} days")
 
@@ -62,6 +112,8 @@ def window_label(days):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="harnesstat", description="Unified usage stats for AI coding harnesses.")
     ap.add_argument("--version", action="version", version=__version__)
+    ap.add_argument("--no-ingest", action="store_true", dest="top_no_ingest",
+                    help="with no command: show the stored data without reading the logs first")
     sub = ap.add_subparsers(dest="cmd", metavar="{profile,today,week,month,report,ingest,serve,brief}")
     sub.add_parser("ingest", help="read harness logs into the local database")
     pf = sub.add_parser("profile", help="your character card (default)")
@@ -84,8 +136,8 @@ def main(argv=None):
     s.add_argument("--port", type=int, default=8787)
     s.add_argument("--no-ingest", action="store_true")
     a = ap.parse_args(argv)
-    if a.cmd is None:
-        a = ap.parse_args(["profile"])
+    if hasattr(a, "no_ingest"):
+        a.no_ingest = a.no_ingest or a.top_no_ingest
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
@@ -94,6 +146,8 @@ def main(argv=None):
 
     if a.cmd == "brief":
         return run_brief(a)
+    if a.cmd is None:
+        return run_ledger(a)
 
     conn = db.connect()
     try:

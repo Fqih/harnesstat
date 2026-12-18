@@ -70,10 +70,20 @@ def _age(last, now):
     return None if last is None else now - datetime.strptime(last, STAMP).replace(tzinfo=timezone.utc)
 
 
-def _answer(body, failures, last, age, stale):
+def notes(failures, last, now):
+    """Short text for what is wrong with the data, or '' when nothing is: 'partial: agy failed; data 9h old'."""
+    age = _age(last, now)
+    parts = [f"partial: {', '.join(failures)} failed"] if failures else []
+    if age is None:
+        parts.append("never ingested")
+    elif age > STALE_AFTER:
+        parts.append(f"data {int(age.total_seconds() // 3600)}h old")
+    return "; ".join(parts)
+
+
+def _answer(body, failures, last, now, stale):
     if failures and stale:
-        old = "never ingested" if age is None else f"data {int(age.total_seconds() // 3600)}h old"
-        return f"partial: {', '.join(failures)} failed; {old}. {body}. Run harnesstat brief --refresh."
+        return f"{notes(failures, last, now)}. {body}. Run harnesstat brief --refresh."
     if failures:
         return f"partial: {', '.join(failures)} failed. {body}"
     if stale:
@@ -123,6 +133,7 @@ def build(conn, days, now):
         coverage[tool] = {"first_log": first, "days_with_logs": days_with.get(tool, 0),
                           "days_in_period": max(0, (end - begin).days + 1)}
 
+    body = _body(days, event_count, {t: v["requests"] for t, v in per_tool.items()}, tokens, requests_only)
     return {
         "v": VERSION,
         "status": status,
@@ -135,7 +146,7 @@ def build(conn, days, now):
         "requests_only": dict(sorted(requests_only.items())),
         "cost": {"status": cost_status, "usd": usd},
         "unpriced_models": unpriced,
-        "answer": _answer(_body(days, event_count, {t: v['requests'] for t, v in per_tool.items()}, tokens, requests_only), failures, last, age, stale),
+        "answer": _answer(body, failures, last, now, stale),
     }
 
 

@@ -35,7 +35,8 @@ Upgrading from `ai-usage` (0.1.x)? Running `install.sh` migrates the database, c
 ## Use
 
 ```bash
-harnesstat                      # your character card (same as `harnesstat profile`)
+harnesstat                      # last 7 days as a plain ledger: requests, tokens, share per tool, cost
+harnesstat profile              # the character card
 harnesstat serve                # dashboard at http://127.0.0.1:8787, with the story card maker
 harnesstat today                # also: week, month
 harnesstat report --days 90 --by model
@@ -44,6 +45,8 @@ harnesstat ingest               # refresh the database from the logs
 ```
 
 `--by` accepts `tool`, `model`, `day` or `project`; `--tool` filters to one harness. Commands refresh from the logs first unless `--no-ingest` is given.
+
+**Changed:** running `harnesstat` with no arguments used to print the character card and now prints the ledger. The card is still `harnesstat profile`. `harnesstat --no-ingest` shows the stored data without reading the logs and never creates the database.
 
 ### Story card
 
