@@ -28,7 +28,7 @@ Options (pass with `bash -s -- ...`, or run `./install.sh` from a clone):
 | --- | --- |
 | `--timer` | systemd user timer that ingests hourly (Linux) |
 | `--agents` | adds a short "how to get usage stats" note to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`, `~/.gemini/GEMINI.md` (only where the directory exists) |
-| `--uninstall` | removes the command, timer and agent notes; keeps your database |
+| `--uninstall` | removes the command, timer and the previous-style agent notes (`<!-- harnesstat:begin -->`); keeps your database. The new note between `# harnesstat: brief begin` and `# harnesstat: brief end` has to be deleted by hand for now |
 
 Upgrading from `ai-usage` (0.1.x)? Running `install.sh` migrates the database, config, timer and agent notes.
 
@@ -74,7 +74,17 @@ A "novel" is 120,000 output tokens. Change the window with the dropdown (all tim
 
 ### Letting every harness see it
 
-All four harnesses can run shell commands, so the CLI is the shared interface. `./install.sh --agents` writes a one-paragraph hint into each tool's global instruction file telling the agent to run `harnesstat week --json`.
+All four harnesses can run shell commands, so the CLI is the shared interface. `./install.sh --agents` adds this note to each tool's global instruction file:
+
+```
+# harnesstat: brief begin
+## AI usage stats
+
+To answer a question about token, request or cost usage across Claude Code, Codex, opencode and agy, run `harnesstat brief --json` and quote its `answer` field in full, including any "partial" or "stale" warning.
+# harnesstat: brief end
+```
+
+Running it again replaces only the text between the two marker lines, and nothing else in the file changes. A file that has the previous note (the one between `<!-- harnesstat:begin -->` and `<!-- harnesstat:end -->`) exactly as the installer wrote it gets the new one in its place. If that old note was edited, the file is left alone and the installer prints how to migrate by hand. The first change to a file also saves a copy next to it as `<name>.bak`, and the write is atomic.
 
 ## Brief (for agents)
 

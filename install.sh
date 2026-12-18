@@ -9,8 +9,6 @@ SRC_DIR="${HARNESSTAT_SRC:-$HOME/.local/share/harnesstat-src}"
 BIN_DIR="${HARNESSTAT_BIN:-$HOME/.local/bin}"
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/harnesstat"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-MARK_BEGIN="<!-- harnesstat:begin -->"
-MARK_END="<!-- harnesstat:end -->"
 AGENT_FILES=("$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md" "$HOME/.config/opencode/AGENTS.md" "$HOME/.gemini/GEMINI.md")
 
 want_timer=0 want_agents=0 uninstall=0
@@ -100,16 +98,9 @@ EOF
 fi
 
 if [ "$want_agents" = 1 ]; then
-  block="$MARK_BEGIN
-## AI usage stats
-
-For token, request or cost statistics across Claude Code, Codex, opencode and agy, run \`harnesstat week --json\` (also: \`today\`, \`month\`, \`report --days N --by tool|model|day|project\`). Dashboard: \`harnesstat serve\`.
-$MARK_END"
   for f in "${AGENT_FILES[@]}"; do
     [ -d "$(dirname "$f")" ] || continue
-    strip_block "$f"
-    printf '\n%s\n' "$block" >> "$f"
-    echo "agent hint: $f"
+    PYTHONPATH="$src${PYTHONPATH:+:$PYTHONPATH}" python3 -m harnesstat.agentnote "$f" || true  # it reports its own failures
   done
 fi
 
