@@ -96,6 +96,8 @@ How the installer treats your file:
 
 `./install.sh --uninstall` removes the note and the one blank line the installer put in front of it, so install followed by uninstall gives back the original bytes. Two exceptions: a file that had no final newline comes back with one extra `\n`, and a file that did not exist before is left behind empty. The pre-v0.4 note is removed on its own, without touching blank lines around it.
 
+If `python3` is not on `PATH`, or the `harnesstat` package cannot be imported from the install location, `--uninstall` still removes everything else and prints `Agent note not removed; remove the harnesstat block manually.` on stderr; delete the block between the two marker lines by hand. If the helper runs but fails (for example it cannot write the file), it prints its own error instead and that message is not shown.
+
 ## Brief (for agents)
 
 `harnesstat brief` prints one JSON document and nothing else on stdout. It reads the stored data and does not ingest unless you pass `--refresh`. `--days N` (1-366, default 7) is a trailing window of calendar days, today included. `--json` is accepted and changes nothing.

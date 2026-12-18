@@ -43,10 +43,19 @@ if [ "$uninstall" = 1 ]; then
   rm -f "$UNIT_DIR/harnesstat.timer" "$UNIT_DIR/harnesstat.service" "$BIN_DIR/harnesstat"
   hs="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
   [ -d "$hs/harnesstat" ] || hs="$SRC_DIR"
-  for f in "${AGENT_FILES[@]}"; do
-    [ -f "$f" ] || continue
-    PYTHONPATH="$hs${PYTHONPATH:+:$PYTHONPATH}" python3 -m harnesstat.agentnote --remove "$f" || true  # it reports its own failures
-  done
+  have_note_file=0
+  for f in "${AGENT_FILES[@]}"; do if [ -f "$f" ]; then have_note_file=1; fi; done
+  if [ "$have_note_file" = 1 ]; then
+    if command -v python3 >/dev/null 2>&1 \
+        && PYTHONPATH="$hs${PYTHONPATH:+:$PYTHONPATH}" python3 -c 'import harnesstat.agentnote' >/dev/null 2>&1; then
+      for f in "${AGENT_FILES[@]}"; do
+        [ -f "$f" ] || continue
+        PYTHONPATH="$hs${PYTHONPATH:+:$PYTHONPATH}" python3 -m harnesstat.agentnote --remove "$f" || true  # it reports its own failures
+      done
+    else
+      echo "Agent note not removed; remove the harnesstat block manually." >&2
+    fi
+  fi
   [ -d "$SRC_DIR/.git" ] && rm -rf "$SRC_DIR"
   echo "removed. database and config kept: ~/.local/share/harnesstat, $CONF_DIR"
   exit 0

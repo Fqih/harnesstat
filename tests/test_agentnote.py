@@ -324,15 +324,24 @@ class UninstallTest(Base):
 class InstallScriptTest(Base):
     """The real script in a temp HOME, with stand-ins for systemctl and python3, so nothing outside it is touched."""
 
-    def run_script(self, *flags):
+    def run_script(self, *flags, python=True, minimal=False, script=None, env_extra=None):
+        """python=False leaves python3 off PATH; minimal=True leaves nothing on PATH but the stand-ins, rm and dirname."""
         bin_dir = self.home / "fakebin"
         bin_dir.mkdir(exist_ok=True)
         (bin_dir / "systemctl").write_text("#!/bin/sh\nexit 0\n")
         (bin_dir / "systemctl").chmod(0o755)
-        if not (bin_dir / "python3").exists():
+        if python and not (bin_dir / "python3").exists():
             (bin_dir / "python3").symlink_to(sys.executable)
-        env = {"HOME": str(self.home), "PATH": f"{bin_dir}:/usr/bin:/bin"}
-        return subprocess.run(["bash", str(ROOT / "install.sh"), *flags], env=env, capture_output=True, text=True, timeout=120)
+        path = f"{bin_dir}:/usr/bin:/bin"
+        if minimal:
+            for tool in ("rm", "dirname"):
+                if not (bin_dir / tool).exists():
+                    (bin_dir / tool).symlink_to(shutil.which(tool))
+            path = str(bin_dir)
+        env = {"HOME": str(self.home), "PATH": path, **(env_extra or {})}
+        # cwd is the temp HOME: python adds the cwd to sys.path for -c, and the repo must not be importable that way
+        return subprocess.run([shutil.which("bash"), str(script or ROOT / "install.sh"), *flags], env=env, cwd=self.home,
+                              capture_output=True, text=True, timeout=120)
 
     def test_agents_then_uninstall_on_a_temp_home(self):
         originals = {FILES[0]: USER, FILES[1]: USER + b"\n" + OLD + b"\n", FILES[2]: USER + OLD.replace(b"agy", b"agi") + b"\n"}
@@ -357,6 +366,70 @@ class InstallScriptTest(Base):
         self.assertEqual((self.home / FILES[2]).read_bytes(), originals[FILES[2]])
         self.assertEqual((self.home / FILES[3]).read_bytes(), b"")
         self.assertIn("left untouched", gone.stderr)
+
+    # --uninstall must say so when it cannot take the note out, and must not confuse that with the helper failing
+    MESSAGE = "Agent note not removed; remove the harnesstat block manually.\n"
+
+    def installed_note(self):
+        original = USER
+        note = self.file(FILES[0], original + b"\n" + NEW + b"\n")
+        wrapper = self.home / ".local" / "bin" / "harnesstat"
+        wrapper.parent.mkdir(parents=True)
+        wrapper.write_text("#!/bin/sh\n")
+        return note, note.read_bytes(), wrapper
+
+    def assert_rest_of_uninstall_ran(self, result, wrapper):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(wrapper.exists())
+        self.assertIn("removed. database and config kept", result.stdout)
+
+    def test_uninstall_without_python3_says_the_note_was_not_removed(self):
+        if shutil.which("rm") is None or shutil.which("dirname") is None or shutil.which("bash") is None:
+            self.skipTest("needs rm, dirname and bash")
+        note, before, wrapper = self.installed_note()
+        result = self.run_script("--uninstall", python=False, minimal=True)
+        self.assertEqual(result.stderr, self.MESSAGE)
+        self.assertEqual(note.read_bytes(), before)
+        self.assert_rest_of_uninstall_ran(result, wrapper)
+
+    def test_uninstall_where_the_module_cannot_be_imported_says_the_same(self):
+        scripts, empty_src = self.home / "scripts", self.home / "empty-src"
+        scripts.mkdir()
+        empty_src.mkdir()
+        script = scripts / "install.sh"  # a copy with no harnesstat folder beside it, and an empty SRC_DIR
+        shutil.copy2(ROOT / "install.sh", script)
+        note, before, wrapper = self.installed_note()
+        result = self.run_script("--uninstall", script=script, env_extra={"HARNESSTAT_SRC": str(empty_src)})
+        self.assertEqual(result.stderr, self.MESSAGE)
+        self.assertEqual(note.read_bytes(), before)
+        self.assert_rest_of_uninstall_ran(result, wrapper)
+
+    def test_a_failing_helper_keeps_its_own_error_and_is_not_called_unavailable(self):
+        inject = self.home / "inject"
+        inject.mkdir()
+        (inject / "sitecustomize.py").write_text(
+            "import os\n\ndef denied(*args, **kwargs):\n    raise PermissionError(13, 'denied')\n\nos.replace = denied\n")
+        note, before, wrapper = self.installed_note()
+        result = self.run_script("--uninstall", env_extra={"PYTHONPATH": str(inject)})
+        self.assertEqual(result.stderr, f"agent note failed: {note} (PermissionError)\n")
+        self.assertNotIn("Agent note not removed", result.stderr)
+        self.assertEqual(note.read_bytes(), before)
+        self.assertEqual([p.name for p in note.parent.iterdir() if p.name.endswith(".tmp")], [])
+        self.assert_rest_of_uninstall_ran(result, wrapper)
+
+    def test_normal_uninstall_removes_the_note_and_prints_nothing_extra(self):
+        note, _, wrapper = self.installed_note()
+        result = self.run_script("--uninstall")
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(note.read_bytes(), USER)
+        self.assertIn(f"agent note removed: {note}", result.stdout)
+        self.assert_rest_of_uninstall_ran(result, wrapper)
+
+    def test_no_message_when_there_is_no_instruction_file_to_clean(self):
+        if shutil.which("rm") is None or shutil.which("dirname") is None or shutil.which("bash") is None:
+            self.skipTest("needs rm, dirname and bash")
+        result = self.run_script("--uninstall", python=False, minimal=True)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
 
     def test_directories_that_do_not_exist_are_skipped(self):
         for flags in (("--agents",), ("--uninstall",)):
