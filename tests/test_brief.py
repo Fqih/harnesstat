@@ -38,8 +38,8 @@ def shape(case, doc, spec):
 
 def validate(case, doc):
     """Hand-written schema check: exact key sets and types, for every status."""
-    case.assertIn(doc["status"], {"not_initialized", "partial", "stale", "ok"})
-    if doc["status"] == "not_initialized":
+    case.assertIn(doc["status"], {"error", "not_initialized", "partial", "stale", "ok"})
+    if doc["status"] in ("error", "not_initialized"):
         return shape(case, doc, SHORT)
     shape(case, doc, FULL)
     for key, spec in NESTED.items():
@@ -166,6 +166,42 @@ class UnitsTest(Base):
         out = self.build()
         self.assertEqual((out["answer"], out["tools"], out["requests_by_tool"]), ("No activity in the last 7 days.", {}, {}))
         self.assertEqual(out["coverage"]["claude"]["days_with_logs"], 0)
+
+
+class PercentTest(Base):
+    def test_pct_rounds_half_up_from_integers(self):
+        self.assertEqual([brief.pct(1, 3), brief.pct(2, 3), brief.pct(2499, 20000), brief.pct(2500, 20000)], [33, 67, 12, 13])
+
+    def test_answer_uses_raw_counts_not_the_rounded_share(self):
+        self.seed([ev("claude", "1", in_tok=2499), ev("codex", "1", in_tok=17501)])
+        out = self.build()
+        self.assertEqual(out["tools"]["claude"]["tokens_share"], 0.125)  # rounded to 4 decimals; a percent taken from this would be 13
+        self.assertEqual(out["answer"], "codex 88%, claude 12% (recorded tokens)")
+
+    def test_requests_without_any_tokens_have_no_percentages(self):
+        self.seed([ev("claude", "1"), ev("claude", "2"), ev("codex", "1")])
+        out = self.build()
+        self.assertEqual(out["answer"], "claude 2 req, codex 1 req, tokens unavailable")
+        self.assertEqual([t["tokens_share"] for t in out["tools"].values()], [0.0, 0.0])
+        self.assertNotIn("%", out["answer"])
+
+    def test_zero_token_tool_next_to_agy_has_no_percentages(self):
+        self.seed([ev("claude", "1"), ev("agy", "1")])
+        self.assertEqual(self.build()["answer"], "agy 1 req, claude 1 req, tokens unavailable")
+
+
+class AllFailedTest(Base):
+    def test_first_ingest_failing_everywhere_names_the_tools_only(self):
+        db.record_run(self.conn, {"claude": "err", "codex": "err", "agy": "unused"}, now=NOW)
+        self.conn.commit()
+        out = self.build()
+        self.assertEqual(out, {"v": 1, "status": "not_initialized", "answer": "ingest failed: claude, codex"})
+
+    def test_one_source_ok_with_no_events_is_not_all_failed(self):
+        db.record_run(self.conn, {"claude": "ok", "codex": "err"}, now=NOW)
+        self.conn.commit()
+        out = self.build(now=NOW)
+        self.assertEqual((out["status"], out["answer"]), ("partial", "partial: codex failed. No supported logs found."))
 
 
 class CostTest(Base):
@@ -357,15 +393,19 @@ class CliTest(Isolated):
         self.assertEqual(err, "")
         validate(self, json.loads(out))
 
-    def test_unreadable_database_prints_only_the_exception_type(self):
+    def test_unreadable_database_is_one_error_document_and_exit_1(self):
         db.db_path().parent.mkdir(parents=True, exist_ok=True)
         db.db_path().write_bytes(b"this is not a sqlite database" * 40)
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            out, err, code = self.brief()
-            gc.collect()
-        self.assertEqual((out, err, code), ("", "brief: DatabaseError\n", 1))
-        self.assertEqual([w for w in caught if issubclass(w.category, ResourceWarning)], [])
+        for args in ((), ("--refresh",)):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                out, err, code = self.brief(*args)
+                gc.collect()
+            doc = json.loads(out)
+            validate(self, doc)
+            self.assertEqual(doc, {"v": 1, "status": "error", "answer": "Database unreadable (DatabaseError)."})
+            self.assertEqual((err, code), ("", 1))
+            self.assertEqual([w for w in caught if issubclass(w.category, ResourceWarning)], [])
 
 
 if __name__ == "__main__":

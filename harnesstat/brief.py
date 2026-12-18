@@ -24,8 +24,9 @@ def _has_tokens(tool):
     return getattr(SOURCES.get(tool), "HAS_TOKENS", True)
 
 
-def _percent(part, total):
-    return (200 * part + total) // (2 * total)  # round half up, integers only
+def pct(n, total):
+    """Whole percent, rounded half up, from raw counts. Everything that prints a percent uses this."""
+    return (200 * n + total) // (2 * total)
 
 
 def _today(now):
@@ -50,17 +51,19 @@ def _cost(rows):
     return "priced", round(total, 4), []
 
 
-def _body(days, event_count, tokens, requests_only):
+def _body(days, event_count, requests, tokens, requests_only):
     if not event_count:
         return "No supported logs found."
+    if not requests:
+        return f"No activity in the last {days} days."
     total = sum(tokens.values())
-    parts = []
-    if tokens and total:
-        ranked = sorted(tokens.items(), key=lambda kv: (-kv[1], kv[0]))
-        parts.append(", ".join(f"{t} {_percent(n, total)}%" for t, n in ranked) + " (recorded tokens)")
+    if not total:  # requests but no recorded tokens anywhere: no percentages, no division
+        return ", ".join(f"{t} {n} req" for t, n in sorted(requests.items())) + ", tokens unavailable"
+    ranked = sorted(tokens.items(), key=lambda kv: (-kv[1], kv[0]))
+    parts = [", ".join(f"{t} {pct(n, total)}%" for t, n in ranked) + " (recorded tokens)"]
     if requests_only:
         parts.append(", ".join(f"{t} {n} req" for t, n in sorted(requests_only.items())) + ", tokens unavailable")
-    return "; ".join(parts) or f"No activity in the last {days} days."
+    return "; ".join(parts)
 
 
 def _age(last, now):
@@ -85,9 +88,9 @@ def build(conn, days, now):
         return _not_initialized()
     event_count = conn.execute("SELECT count(*) FROM events").fetchone()[0]
     last = db.last_ingest(conn)
-    if not event_count and last is None:
-        return _not_initialized()
     failures = db.failed_tools(conn)
+    if not event_count and last is None:
+        return _not_initialized(failures)
     age = _age(last, now)
     stale = age is None or age > STALE_AFTER
     status = "partial" if failures else "stale" if stale else "ok"
@@ -132,9 +135,16 @@ def build(conn, days, now):
         "requests_only": dict(sorted(requests_only.items())),
         "cost": {"status": cost_status, "usd": usd},
         "unpriced_models": unpriced,
-        "answer": _answer(_body(days, event_count, tokens, requests_only), failures, last, age, stale),
+        "answer": _answer(_body(days, event_count, {t: v['requests'] for t, v in per_tool.items()}, tokens, requests_only), failures, last, age, stale),
     }
 
 
-def _not_initialized():
-    return {"v": VERSION, "status": "not_initialized", "answer": "Not initialized. Run harnesstat ingest."}
+def _not_initialized(failures=()):
+    """Nothing usable yet. If an ingest was tried and every source failed, say which (tool names only)."""
+    answer = f"ingest failed: {', '.join(failures)}" if failures else "Not initialized. Run harnesstat ingest."
+    return {"v": VERSION, "status": "not_initialized", "answer": answer}
+
+
+def unreadable(exc):
+    """The database file exists but cannot be read. Outranks every other status."""
+    return {"v": VERSION, "status": "error", "answer": f"Database unreadable ({type(exc).__name__})."}

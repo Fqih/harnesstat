@@ -34,20 +34,25 @@ def days_arg(text):
 
 def run_brief(a):
     """Prints one JSON document. Never creates the database: only --refresh does, by ingesting."""
-    if a.refresh:
-        writer = db.connect()
-        try:
-            ingest.run_all(writer, quiet=True)
-        finally:
-            writer.close()
-    conn = db.connect_ro()
+    conn = None
     try:
+        if a.refresh:
+            writer = db.connect()
+            try:
+                ingest.run_all(writer, quiet=True)
+            finally:
+                writer.close()
+        conn = db.connect_ro()
         out = brief.build(conn, a.days, datetime.now(timezone.utc))
+    except sqlite3.Error as exc:  # the exception text can name the database file
+        out = brief.unreadable(exc)
     finally:
         if conn:
             conn.close()
     json.dump(out, sys.stdout, indent=2)
     print()
+    if out["status"] == "error":
+        sys.exit(1)
 
 
 def window_label(days):
@@ -88,11 +93,7 @@ def main(argv=None):
         os.system("")  # enables ANSI escapes in the Windows console
 
     if a.cmd == "brief":
-        try:
-            return run_brief(a)
-        except sqlite3.Error as exc:  # the exception text can name the database file
-            print(f"brief: {type(exc).__name__}", file=sys.stderr)
-            sys.exit(1)
+        return run_brief(a)
 
     conn = db.connect()
     try:

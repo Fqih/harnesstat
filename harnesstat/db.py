@@ -82,8 +82,12 @@ def connect(path=None):
     path = Path(path or db_path())
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
-    conn.executescript(SCHEMA)
-    _migrate(conn)
+    try:
+        conn.executescript(SCHEMA)
+        _migrate(conn)
+    except BaseException:  # a corrupt file raises here; do not leave the handle open
+        conn.close()
+        raise
     return conn
 
 

@@ -67,6 +67,29 @@ A "novel" is 120,000 output tokens. Change the window with the dropdown (all tim
 
 All four harnesses can run shell commands, so the CLI is the shared interface. `./install.sh --agents` writes a one-paragraph hint into each tool's global instruction file telling the agent to run `harnesstat week --json`.
 
+## Brief (for agents)
+
+`harnesstat brief` prints one JSON document and nothing else on stdout. It reads the stored data and does not ingest unless you pass `--refresh`. `--days N` (1-366, default 7) is a trailing window of calendar days, today included. `--json` is accepted and changes nothing.
+
+```
+v                 1
+status            error | not_initialized | partial | stale | ok   (first match wins, in this order)
+period            {days, from, to}
+ingest            {last_ingest, failures[]}    failures = tools whose last ingest failed
+coverage          {tool: {first_log, days_with_logs, days_in_period}}
+tools             {tool: {requests, tokens_in_out, tokens_share}}   only tools whose logs carry tokens
+requests_by_tool  {tool: requests}              activity, not tokens
+requests_only     {tool: requests}              tools with no token counts (agy)
+cost              {status: unpriced | partial | priced, usd}        usd is null unless every model is priced
+unpriced_models   [model, ...]
+answer            one deterministic sentence
+```
+
+- `error`, `not_initialized`: only `v`, `status`, `answer`. `error` means the database file cannot be read (`Database unreadable (<TypeName>).`, exit code 1). `not_initialized` means there is no database, or nothing was ever ingested; if an ingest was tried and every source failed, the answer names the tools.
+- `stale`: the last successful ingest is more than 6 hours old. `partial`: some source failed on its last run; it can also be stale, and the answer says so.
+- `tokens_in_out` is input plus output; cache is not counted. `tokens_share` is a fraction of the in+out tokens of the tools that record them, rounded to 4 decimals, and is 0 for every tool when no tokens were recorded. Percentages in `answer` are whole numbers computed from the raw counts, rounded half up, and need not add up to 100.
+- No project names, paths, session ids or host names appear in the output. Model names do (they may contain `/`).
+
 ## What is read
 
 | tool | source | tokens |
