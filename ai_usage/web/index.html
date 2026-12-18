@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ai-usage</title>
+<style>
+:root{--bg:#fafaf9;--card:#fff;--fg:#1c1917;--mute:#78716c;--line:#e7e5e4;--c0:#d97757;--c1:#4f7cac;--c2:#5b9a6b;--c3:#b5892f;--c4:#8b6bb0;--heat:#d97757}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1d1b;--fg:#ececea;--mute:#9b9a94;--line:#2e2c29}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif;padding:0 16px 40px}
+main{max-width:1100px;margin:0 auto}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:20px 0}
+h1{font-size:18px;margin:0}
+select{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit}
+.ctl{display:flex;gap:8px;flex-wrap:wrap}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+.stat b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+.stat span,h2{color:var(--mute);font-size:12px;font-weight:500;text-transform:uppercase;letter-spacing:.04em}
+h2{margin:0 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:16px}
+.wide{margin-bottom:16px}
+svg{width:100%;height:auto;display:block}
+.legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;color:var(--mute);font-size:12px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
+.bar{display:grid;grid-template-columns:minmax(80px,170px) 1fr auto;gap:8px;align-items:center;margin:5px 0;font-size:13px}
+.bar div{height:10px;border-radius:5px;background:var(--c0)}
+.bar em{font-style:normal;color:var(--mute);font-variant-numeric:tabular-nums}
+.bar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.heat{display:grid;grid-template-columns:28px repeat(24,1fr);gap:2px;font-size:10px;color:var(--mute)}
+.heat div{aspect-ratio:1;border-radius:2px;background:var(--line)}
+.heat span{align-self:center}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}
+th{color:var(--mute);font-weight:500}
+.note{color:var(--mute);font-size:12px;margin-top:8px}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>ai-usage</h1>
+  <div class="ctl">
+    <select id="metric">
+      <option value="n">Requests</option>
+      <option value="fresh" selected>Tokens (in+out)</option>
+      <option value="cache">Cache tokens</option>
+      <option value="cost">Cost (USD)</option>
+    </select>
+    <select id="days">
+      <option value="7">7 days</option><option value="30" selected>30 days</option>
+      <option value="90">90 days</option><option value="365">1 year</option><option value="0">All time</option>
+    </select>
+    <select id="tool"><option value="">All tools</option></select>
+  </div>
+</header>
+<div class="stats" id="stats"></div>
+<div class="card wide"><h2>Daily</h2><svg id="daily" viewBox="0 0 1000 240" preserveAspectRatio="none"></svg><div class="legend" id="legend"></div></div>
+<div class="grid">
+  <div class="card"><h2>By model</h2><div id="models"></div></div>
+  <div class="card"><h2>By project</h2><div id="projects"></div></div>
+</div>
+<div class="card wide"><h2>Activity (requests, weekday x hour)</h2><div class="heat" id="heat"></div></div>
+<div class="card wide"><h2>Top sessions</h2><div class="tbl"><table id="sessions"></table></div><div class="note" id="note"></div></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const COLORS = ["--c0","--c1","--c2","--c3","--c4"].map(v => `var(${v})`);
+const fmt = n => n >= 1e9 ? (n/1e9).toFixed(1)+"B" : n >= 1e6 ? (n/1e6).toFixed(1)+"M" : n >= 1e3 ? (n/1e3).toFixed(1)+"K" : String(Math.round(n));
+const val = (r, m) => m === "fresh" ? r.in_tok + r.out_tok : m === "cache" ? r.cache_read + r.cache_write : r[m];
+const show = (n, m) => m === "cost" ? "$" + n.toFixed(2) : fmt(n);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let tools = [];
+
+async function load() {
+  const q = new URLSearchParams({days: $("days").value, tool: $("tool").value});
+  const d = await (await fetch("/api/data?" + q)).json();
+  if (!tools.length) {
+    tools = Object.keys(d.tools).sort();
+    $("tool").innerHTML += tools.map(t => `<option>${t}</option>`).join("");
+  }
+  render(d);
+}
+
+function render(d) {
+  const m = $("metric").value;
+  const all = Object.values(d.tools);
+  const sum = k => all.reduce((a, t) => a + t[k], 0);
+  $("stats").innerHTML = [
+    ["Requests", fmt(sum("n"))], ["Tokens in+out", fmt(sum("in_tok") + sum("out_tok"))],
+    ["Cache tokens", fmt(sum("cache_read") + sum("cache_write"))], ["Cost (priced)", "$" + sum("cost").toFixed(2)],
+  ].map(([l, v]) => `<div class="card stat"><span>${l}</span><b>${v}</b></div>`).join("");
+
+  const names = [...new Set(d.daily.map(r => r.tool))].sort();
+  const seen = [...new Set(d.daily.map(r => r.day))].sort();
+  const days = [];
+  for (let t = new Date(seen[0] + "T00:00"); seen.length && t <= new Date(seen[seen.length-1] + "T00:00"); t.setDate(t.getDate() + 1))
+    days.push(t.toLocaleDateString("sv"));
+  const by = {};
+  d.daily.forEach(r => { (by[r.day] ??= {})[r.tool] = (by[r.day][r.tool] || 0) + val(r, m); });
+  const max = Math.max(1, ...days.map(x => Object.values(by[x] || {}).reduce((a, b) => a + b, 0)));
+  const w = 1000 / Math.max(days.length, 1);
+  $("daily").innerHTML = days.map((day, i) => {
+    let y = 240;
+    return names.map((t, ti) => {
+      const h = ((by[day] || {})[t] || 0) / max * 220;
+      y -= h;
+      return h ? `<rect x="${i*w+w*.12}" y="${y}" width="${w*.76}" height="${h}" fill="${COLORS[ti%5]}"><title>${day} ${t}: ${show((by[day] || {})[t] || 0, m)}</title></rect>` : "";
+    }).join("");
+  }).join("");
+  $("legend").innerHTML = names.map((t, i) => `<span><i style="background:${COLORS[i%5]}"></i>${esc(t)}</span>`).join("") +
+    (days.length ? `<span>${days[0]} to ${days[days.length-1]}</span>` : "");
+
+  const bars = (el, obj) => {
+    const rows = Object.entries(obj).map(([k, t]) => [k, val(t, m)]).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    const top = Math.max(1, ...rows.map(r => r[1]));
+    $(el).innerHTML = rows.map(([k, v]) =>
+      `<div class="bar"><span title="${esc(k)}">${esc(k)}</span><div style="width:${v/top*100}%"></div><em>${show(v, m)}</em></div>`).join("");
+  };
+  bars("models", d.models); bars("projects", d.projects);
+
+  const grid = Array.from({length: 7}, () => Array(24).fill(0));
+  d.heat.forEach(h => grid[h.dow][h.hour] += h.n);
+  const hmax = Math.max(1, ...grid.flat());
+  $("heat").innerHTML = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map((n, i) =>
+    `<span>${n}</span>` + grid[i].map((v, h) =>
+      `<div title="${n} ${h}:00 - ${v} requests" style="background:${v ? `color-mix(in srgb,var(--heat) ${Math.max(12, v/hmax*100)}%,var(--line))` : ""}"></div>`).join("")).join("");
+
+  $("sessions").innerHTML = "<tr><th>Tool</th><th>Project</th><th>Reqs</th><th>In</th><th>Out</th><th>Cache</th><th>Cost</th><th>Last</th></tr>" +
+    d.sessions.map(s => `<tr><td>${esc(s.tool)}</td><td title="${esc(s.project)}">${esc((s.project || "").split("/").slice(-2).join("/"))}</td><td>${s.n}</td><td>${fmt(s.in_tok)}</td><td>${fmt(s.out_tok)}</td><td>${fmt(s.cache_read + s.cache_write)}</td><td>$${s.cost.toFixed(2)}</td><td>${esc((s.last || "").slice(0, 16))}</td></tr>`).join("");
+  $("note").textContent = d.unpriced_models.length
+    ? "Cost excludes unpriced models: " + d.unpriced_models.join(", ") + ". Add them to ~/.config/ai-usage/pricing.toml."
+    : "";
+}
+
+["metric", "days", "tool"].forEach(id => $(id).addEventListener("change", load));
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+# USD per 1M tokens. First pattern that matches the model id wins (fnmatch).
+# Copy to ~/.config/ai-usage/pricing.toml and fill in the real prices.
+# Costs reported by the harness itself (opencode) always take precedence.
+# Models without a match are shown as "unpriced" and excluded from cost totals.
+
+# [[price]]
+# match = "claude-sonnet-*"
+# input = 3.0
+# output = 15.0
+# cache_read = 0.30
+# cache_write = 3.75
