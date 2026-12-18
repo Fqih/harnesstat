@@ -10,6 +10,7 @@ from . import __version__, brief, db, ingest, ledger, profile, report, term
 
 PRESETS = {"today": 1, "week": 7, "month": 30}
 LEDGER_DAYS = 7
+PROFILE_JSON_NOTE = "profile --json is deprecated and will be removed with the RPG profile in a later release."
 COMMON = (("--tool", {"choices": list(ingest.SOURCES)}), ("--no-ingest", {"action": "store_true", "help": "skip refreshing from logs first"}))
 BY = {"tool": "tools", "model": "models", "project": "projects"}
 
@@ -185,6 +186,7 @@ def main(argv=None):
             data = report.summary(conn, a.days or None)
             card = profile.build(data)
             if a.json:
+                print(PROFILE_JSON_NOTE, file=sys.stderr)
                 json.dump(card, sys.stdout, indent=2)
                 print()
             else:
