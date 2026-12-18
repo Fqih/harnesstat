@@ -46,6 +46,8 @@ harnesstat ingest               # refresh the database from the logs
 
 `--by` accepts `tool`, `model`, `day` or `project`; `--tool` filters to one harness. Commands refresh from the logs first unless `--no-ingest` is given.
 
+If the reader of the output goes away (`harnesstat | head`), the ledger and `brief` stop quietly with exit code 0. Other commands, such as `report` and `week`, do not handle that and may print a Python error.
+
 **Deprecated:** `harnesstat profile --json` prints one line on stderr saying "profile --json is deprecated and will be removed with the RPG profile in a later release." Its output on stdout is unchanged.
 
 **Changed:** running `harnesstat` with no arguments used to print the character card and now prints the ledger. The card is still `harnesstat profile`. `harnesstat --no-ingest` shows the stored data without reading the logs and never creates the database.

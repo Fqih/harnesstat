@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import errno
 import json
 import os
@@ -10,6 +11,7 @@ from . import __version__, brief, db, ingest, ledger, profile, report, term
 
 PRESETS = {"today": 1, "week": 7, "month": 30}
 LEDGER_DAYS = 7
+ON_WINDOWS = os.name == "nt"
 PROFILE_JSON_NOTE = "profile --json is deprecated and will be removed with the RPG profile in a later release."
 COMMON = (("--tool", {"choices": list(ingest.SOURCES)}), ("--no-ingest", {"action": "store_true", "help": "skip refreshing from logs first"}))
 BY = {"tool": "tools", "model": "models", "project": "projects"}
@@ -52,8 +54,9 @@ def run_brief(a):
     finally:
         if conn:
             conn.close()
-    json.dump(out, sys.stdout, indent=2)
-    print()
+    with reader_may_leave():
+        json.dump(out, sys.stdout, indent=2)
+        print()
     if out["status"] == "error":
         sys.exit(1)
 
@@ -64,7 +67,7 @@ def source_locations():
 
 def broken_pipe(exc):
     """The reader of our stdout went away. Windows reports that as EINVAL as well as EPIPE."""
-    return isinstance(exc, BrokenPipeError) or (os.name == "nt" and getattr(exc, "errno", None) == errno.EINVAL)
+    return isinstance(exc, BrokenPipeError) or (ON_WINDOWS and getattr(exc, "errno", None) == errno.EINVAL)
 
 
 def drop_stdout():
@@ -82,6 +85,23 @@ def drop_stdout():
         pass
     finally:
         os.close(fd)
+
+
+@contextlib.contextmanager
+def reader_may_leave():
+    """Wrap the code that prints to stdout. If the reader went away (`| head`), exit 0 without a word.
+
+    The flush is part of the guard: output is buffered on a pipe, so that is where the error shows up.
+    Any other error passes through untouched.
+    """
+    try:
+        yield
+        sys.stdout.flush()
+    except OSError as exc:
+        if not broken_pipe(exc):
+            raise
+        drop_stdout()
+        sys.exit(0)
 
 
 def mark_onboarded():
@@ -120,14 +140,8 @@ def run_ledger(a):
         sys.exit(1)
     text, first_run = ledger.render(doc, now, sys.stdout.encoding, first_run=sys.stdout.isatty() and not onboarded,
                                     locations=source_locations)
-    try:
+    with reader_may_leave():
         sys.stdout.write(text)
-        sys.stdout.flush()
-    except OSError as exc:
-        if not broken_pipe(exc):
-            raise
-        drop_stdout()  # `harnesstat | head`: the reader left, nothing was shown
-        return
     if first_run and not a.top_no_ingest:  # --no-ingest stays read-only
         mark_onboarded()
 

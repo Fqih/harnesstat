@@ -375,7 +375,7 @@ class FirstRunTest(CliBase):
 
     def test_broken_pipe_on_flush_does_not_set_it(self):
         out, err, code = self.go(tty=True, flush_error=BrokenPipeError())
-        self.assertEqual((err, code), ("", None))
+        self.assertEqual((err, code), ("", 0))
         self.assertIsNone(self.onboarded())
 
     def test_no_ingest_prints_the_line_but_stays_read_only(self):
@@ -439,18 +439,44 @@ class BrokenPipeTest(CliBase):
         status, err = self.run_child(code)
         self.assertTrue(status != 0 or "BrokenPipeError" in err or "Errno" in err, (status, err))
 
+    def test_brief_reader_that_left_is_not_an_error_either(self):
+        for args in ("['brief', '--json']", "['brief']"):
+            with self.subTest(args=args):
+                code = CHILD.replace("cli.main([])", f"cli.main({args})")
+                self.assertEqual(self.run_child(code), (0, ""))
+
+    def test_brief_without_redirecting_fd_1_python_complains(self):
+        code = CHILD.replace("cli.main([])", "cli.drop_stdout = lambda: None; cli.main(['brief'])")
+        status, err = self.run_child(code)
+        self.assertTrue(status != 0 or "Errno" in err or "BrokenPipeError" in err, (status, err))
+
     def test_stdout_object_is_left_alone(self):
-        out = Stream(tty=False, flush_error=BrokenPipeError())
-        with mock.patch("sys.stdout", out), mock.patch.object(cli.os, "dup2") as dup2:
-            cli.main([])
-            self.assertIs(sys.stdout, out)
-        dup2.assert_not_called()  # a stand-in stream has no file descriptor to redirect
+        for args in ([], ["brief", "--json"]):
+            out = Stream(tty=False, flush_error=BrokenPipeError())
+            with mock.patch("sys.stdout", out), mock.patch.object(cli.os, "dup2") as dup2, self.assertRaises(SystemExit) as ctx:
+                cli.main(args)
+            self.assertEqual(ctx.exception.code, 0)
+            dup2.assert_not_called()  # a stand-in stream has no file descriptor to redirect
+
+    def test_windows_einval_exits_quietly_for_ledger_and_brief_but_posix_einval_is_an_error(self):
+        for args in ([], ["brief", "--json"]):
+            with self.subTest(args=args):
+                with mock.patch.object(cli, "ON_WINDOWS", True):
+                    out, err, code = self.go(*args, flush_error=OSError(errno.EINVAL, "Invalid argument"))
+                self.assertEqual((err, code), ("", 0))
+                with mock.patch.object(cli, "ON_WINDOWS", False), self.assertRaises(OSError):
+                    self.go(*args, flush_error=OSError(errno.EINVAL, "Invalid argument"))
+
+    def test_other_os_errors_are_not_swallowed(self):
+        for args in ([], ["brief"]):
+            with self.assertRaises(OSError):
+                self.go(*args, flush_error=PermissionError(errno.EACCES, "no"))
 
     def test_windows_style_einval_counts_only_on_windows(self):
         exc = OSError(errno.EINVAL, "Invalid argument")
-        with mock.patch.object(cli.os, "name", "nt"):
+        with mock.patch.object(cli, "ON_WINDOWS", True):
             self.assertTrue(cli.broken_pipe(exc))
-        with mock.patch.object(cli.os, "name", "posix"):
+        with mock.patch.object(cli, "ON_WINDOWS", False):
             self.assertFalse(cli.broken_pipe(exc))
         self.assertTrue(cli.broken_pipe(BrokenPipeError()))
         self.assertFalse(cli.broken_pipe(PermissionError(errno.EACCES, "no")))
