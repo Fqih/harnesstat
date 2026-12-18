@@ -16,7 +16,7 @@ Linux, macOS and Windows (Python 3.11+):
 pipx install harnesstat
 ```
 
-Linux and macOS also have a one-line installer that can set up a timer and agent hints:
+Linux and macOS also have a one-line installer that can set up a timer and agent hints. `install.sh` is POSIX only: on Windows use `pipx install harnesstat` and add the agent note by hand (text under [Letting every harness see it](#letting-every-harness-see-it)).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Fqih/harnesstat/main/install.sh | bash
@@ -28,7 +28,7 @@ Options (pass with `bash -s -- ...`, or run `./install.sh` from a clone):
 | --- | --- |
 | `--timer` | systemd user timer that ingests hourly (Linux) |
 | `--agents` | adds a short "how to get usage stats" note to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`, `~/.gemini/GEMINI.md` (only where the directory exists) |
-| `--uninstall` | removes the command, timer and the previous-style agent notes (`<!-- harnesstat:begin -->`); keeps your database. The new note between `# harnesstat: brief begin` and `# harnesstat: brief end` has to be deleted by hand for now |
+| `--uninstall` | removes the command, the timer and the agent note (details below); keeps your database |
 
 Upgrading from `ai-usage` (0.1.x)? Running `install.sh` migrates the database, config, timer and agent notes.
 
@@ -48,7 +48,7 @@ harnesstat ingest               # refresh the database from the logs
 
 `--by` accepts `tool`, `model`, `day` or `project`; `--tool` filters to one harness. Commands refresh from the logs first unless `--no-ingest` is given.
 
-If the reader of the output goes away (`harnesstat | head`), the ledger and `brief` stop quietly with exit code 0. Other commands, such as `report` and `week`, do not handle that and may print a Python error.
+If the reader of the output goes away (`harnesstat | head`), the ledger and `brief` stop quietly with exit code 0. That handling covers only those two: `report`, `week` and the other commands do not have it and may print a Python error.
 
 **Deprecated:** `harnesstat profile --json` prints one line on stderr saying "profile --json is deprecated and will be removed with the RPG profile in a later release." Its output on stdout is unchanged.
 
@@ -74,17 +74,27 @@ A "novel" is 120,000 output tokens. Change the window with the dropdown (all tim
 
 ### Letting every harness see it
 
-All four harnesses can run shell commands, so the CLI is the shared interface. `./install.sh --agents` adds this note to each tool's global instruction file:
+All four harnesses can run shell commands, so the CLI is the shared interface. `./install.sh --agents` adds this note to each tool's global instruction file (only where the tool's folder exists):
 
 ```
-# harnesstat: brief begin
+<!-- harnesstat:brief begin -->
 ## AI usage stats
 
 To answer a question about token, request or cost usage across Claude Code, Codex, opencode and agy, run `harnesstat brief --json` and quote its `answer` field in full, including any "partial" or "stale" warning.
-# harnesstat: brief end
+<!-- harnesstat:brief end -->
 ```
 
-Running it again replaces only the text between the two marker lines, and nothing else in the file changes. A file that has the previous note (the one between `<!-- harnesstat:begin -->` and `<!-- harnesstat:end -->`) exactly as the installer wrote it gets the new one in its place. If that old note was edited, the file is left alone and the installer prints how to migrate by hand. The first change to a file also saves a copy next to it as `<name>.bak`, and the write is atomic.
+On Windows, where `install.sh` does not run, paste those lines into the same file by hand.
+
+How the installer treats your file:
+
+- It reads and writes bytes and never re-encodes the file. Everything outside the note stays byte for byte as it was: CRLF line endings, a UTF-8 BOM, text without a final newline, your own edits.
+- A new note goes at the end, after one blank line, in the file's own line ending (the first one it finds, LF if there is none). If the last line had no newline, one is added first.
+- Running it again replaces the note between its two marker lines and nothing else. If the text is already current the file is not touched.
+- The note written before v0.4 (between `<!-- harnesstat:begin -->` and `<!-- harnesstat:end -->`) is replaced, or removed on uninstall, only when it matches what the old installer wrote exactly. If it was edited by hand, or the new markers are broken, duplicated or out of order, the file is left alone and a hint goes to stderr.
+- Each write is atomic (a temp file in the same folder, then rename), keeps the file mode, follows a symlink to its target, and saves the original once as `<name>.bak`. The `.bak` is never restored automatically.
+
+`./install.sh --uninstall` removes the note and the one blank line the installer put in front of it, so install followed by uninstall gives back the original bytes. Two exceptions: a file that had no final newline comes back with one extra `\n`, and a file that did not exist before is left behind empty. The pre-v0.4 note is removed on its own, without touching blank lines around it.
 
 ## Brief (for agents)
 
@@ -104,6 +114,7 @@ unpriced_models   [model, ...]
 answer            one deterministic sentence
 ```
 
+- With no events at all there are two different answers, and they are not merged: every source failed on the last run gives status `not_initialized` and `ingest failed: <tools>`; some sources failed and some did not gives status `partial` and `partial: <tool> failed. No supported logs found.`; nothing failed gives status `ok` and `No supported logs found.`.
 - `error`, `not_initialized`: only `v`, `status`, `answer`. `error` means the database file cannot be read (`Database unreadable (<TypeName>).`, exit code 1). `not_initialized` means there is no database, or nothing was ever ingested; if an ingest was tried and every source failed, the answer names the tools.
 - `stale`: the last successful ingest is more than 6 hours old. `partial`: some source failed on its last run; it can also be stale, and the answer says so.
 - `tokens_in_out` is input plus output; cache is not counted. `tokens_share` is a fraction of the in+out tokens of the tools that record them, rounded to 4 decimals, and is 0 for every tool when no tokens were recorded. Percentages in `answer` are whole numbers computed from the raw counts, rounded half up, and need not add up to 100.

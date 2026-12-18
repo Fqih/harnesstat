@@ -208,7 +208,12 @@ class LastRunTest(Base):
     def test_no_events_with_one_failure_and_one_success_is_partial(self):
         db.record_run(self.conn, {"claude": "ok", "codex": "err"}, now=NOW)
         self.conn.commit()
-        self.assertEqual(self.build()["status"], "partial")
+        out = self.build()
+        self.assertEqual((out["status"], out["answer"]), ("partial", "partial: codex failed. No supported logs found."))
+        db.record_run(self.conn, {"claude": "err", "codex": "err"}, now=NOW + timedelta(minutes=1))  # the other form: every source failed
+        self.conn.commit()
+        out = self.build()
+        self.assertEqual((out["status"], out["answer"]), ("not_initialized", "ingest failed: claude, codex"))
 
     def test_events_and_latest_run_failed_everywhere_is_partial_never_not_initialized(self):
         self.seed([ev("claude", "1", in_tok=5)], ingested=NOW - timedelta(hours=1))
