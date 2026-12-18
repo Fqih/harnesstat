@@ -1,9 +1,14 @@
 """The terminal answer: a plain usage ledger rendered from brief.build(), never from a second query."""
-from . import brief
+from . import brief, pricing
+from .db import tilde
 
 FIRST_RUN = "Reads local logs from Claude Code, Codex, opencode and Antigravity. Nothing leaves this machine."
-PRICING_HINT = "~/.config/harnesstat/pricing.toml"
 GAP = "   "
+
+
+def pricing_hint():
+    """Where prices are read from right now: $HARNESSTAT_PRICING or the default, shortened with ~."""
+    return tilde(pricing.path())
 
 
 def dash(encoding):
@@ -55,7 +60,7 @@ def _cost(cost, nodash):
         return f"${cost['usd']:,.2f}"
     if cost["status"] == "partial":
         return f"{nodash}{GAP}(some models unpriced)"
-    return f"{nodash}{GAP}no price for recorded models ({PRICING_HINT})"
+    return f"{nodash}{GAP}no price for recorded models ({pricing_hint()})"
 
 
 def _ledger(doc, now, nodash, first_run):

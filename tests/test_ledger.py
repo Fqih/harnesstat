@@ -2,13 +2,16 @@ import contextlib
 import gc
 import io
 import json
+import os
 import re
 import shutil
 import sqlite3
+import tempfile
 import types
 import unittest
 import warnings
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest import mock
 
 from harnesstat import brief, cli, db, ingest, ledger
@@ -75,6 +78,22 @@ class Stream(io.StringIO):
 
 class RenderTest(unittest.TestCase):
     now = datetime(2026, 12, 18, 6, tzinfo=timezone.utc)
+
+    def setUp(self):  # the default pricing location, under a pretend home folder
+        self.home = Path(tempfile.mkdtemp())
+        env = {k: v for k, v in os.environ.items() if k not in ("HARNESSTAT_PRICING", "XDG_CONFIG_HOME")}
+        for patcher in (mock.patch.dict(os.environ, env, clear=True), mock.patch.object(Path, "home", return_value=self.home)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_hint_follows_the_pricing_file_in_use(self):
+        self.assertEqual(ledger.pricing_hint(), "~/.config/harnesstat/pricing.toml")
+        with mock.patch.dict(os.environ, {"HARNESSTAT_PRICING": str(self.home / "custom" / "p.toml")}):
+            self.assertEqual(ledger.pricing_hint(), "~/custom/p.toml")
+            self.assertIn("(~/custom/p.toml)\n", ledger.render(snapshot_doc(), self.now, "utf-8")[0])
+        outside = str(Path(tempfile.mkdtemp()) / "p.toml")
+        with mock.patch.dict(os.environ, {"HARNESSTAT_PRICING": outside}):
+            self.assertEqual(ledger.pricing_hint(), outside)
 
     def test_layout_snapshot_with_nine_digit_numbers_and_the_longest_name(self):
         text, shown = ledger.render(snapshot_doc(), self.now, "utf-8")
@@ -159,8 +178,8 @@ class StatusLineTest(Base):
             self.assertNotIn(secret, text)
         marked = [line for line in text.splitlines() if "/" in line or "~" in line or "\\" in line]
         self.assertEqual(len(marked), 1)
-        self.assertTrue(marked[0].endswith("(~/.config/harnesstat/pricing.toml)"))
-        self.assertEqual(path_violations({"x": text.replace(ledger.PRICING_HINT, "")}), [])
+        self.assertTrue(marked[0].endswith(f"({ledger.pricing_hint()})"))
+        self.assertEqual(path_violations({"x": text.replace(ledger.pricing_hint(), "")}), [])
 
     def test_empty_window_with_history_prints_the_status_line_then_one_message(self):
         self.seed([ev("claude", "1", ts="2025-06-01 10:00:00", in_tok=5)], results={"claude": "ok", "agy": "err"})
@@ -312,9 +331,9 @@ class DispatchTest(CliBase):
 
     def test_no_projects_or_paths_in_the_ledger(self):
         out, _, _ = self.go()
-        self.assertNotIn("/p", out.replace(ledger.PRICING_HINT, ""))
+        self.assertNotIn("/p", out.replace(ledger.pricing_hint(), ""))
         self.assertEqual([line for line in out.splitlines() if "/" in line or "~" in line], [
-            f"cost       {DASH}   no price for recorded models ({ledger.PRICING_HINT})"])
+            f"cost       {DASH}   no price for recorded models ({ledger.pricing_hint()})"])
 
 
 class FirstRunTest(CliBase):
