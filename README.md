@@ -12,12 +12,6 @@ Linux, macOS and Windows (Python 3.11+):
 pipx install harnesstat
 ```
 
-Until the PyPI release is live, install straight from GitHub:
-
-```bash
-pipx install git+https://github.com/Fqih/harnesstat.git
-```
-
 Linux and macOS also have a one-line installer that can set up a timer and agent hints:
 
 ```bash
