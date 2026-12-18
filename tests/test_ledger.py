@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import gc
 import io
 import json
@@ -6,6 +7,8 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import types
 import unittest
@@ -396,6 +399,46 @@ class FirstRunTest(CliBase):
         self.assertIn(ledger.FIRST_RUN, out)
         self.assertNotIn(DASH, out)
         self.assertEqual(self.onboarded(), ("1",))
+
+
+ROOT = Path(__file__).resolve().parent.parent
+CHILD = "import sys; sys.stdin.readline(); from harnesstat import cli; cli.main([])"
+
+
+class BrokenPipeTest(CliBase):
+    def run_child(self, code=CHILD):
+        proc = subprocess.Popen([sys.executable, "-c", code], cwd=ROOT, stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc.stdout.close()  # the reader leaves first; the child is still waiting on stdin, so it cannot write before this
+        proc.stdin.write(b"\n")
+        proc.stdin.close()
+        err = proc.stderr.read()
+        proc.stderr.close()
+        return proc.wait(timeout=120), err.decode(errors="replace")
+
+    def test_reader_that_left_is_not_an_error(self):
+        self.assertEqual(self.run_child(), (0, ""))
+
+    def test_without_redirecting_fd_1_python_complains(self):  # proves the child really hits the broken pipe
+        code = CHILD.replace("cli.main([])", "cli.drop_stdout = lambda: None; cli.main([])")
+        status, err = self.run_child(code)
+        self.assertTrue(status != 0 or "BrokenPipeError" in err or "Errno" in err, (status, err))
+
+    def test_stdout_object_is_left_alone(self):
+        out = Stream(tty=False, flush_error=BrokenPipeError())
+        with mock.patch("sys.stdout", out), mock.patch.object(cli.os, "dup2") as dup2:
+            cli.main([])
+            self.assertIs(sys.stdout, out)
+        dup2.assert_not_called()  # a stand-in stream has no file descriptor to redirect
+
+    def test_windows_style_einval_counts_only_on_windows(self):
+        exc = OSError(errno.EINVAL, "Invalid argument")
+        with mock.patch.object(cli.os, "name", "nt"):
+            self.assertTrue(cli.broken_pipe(exc))
+        with mock.patch.object(cli.os, "name", "posix"):
+            self.assertFalse(cli.broken_pipe(exc))
+        self.assertTrue(cli.broken_pipe(BrokenPipeError()))
+        self.assertFalse(cli.broken_pipe(PermissionError(errno.EACCES, "no")))
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import argparse
+import errno
 import json
 import os
 import sqlite3
@@ -60,6 +61,28 @@ def source_locations():
     return {name: mod.locations() for name, mod in ingest.SOURCES.items()}
 
 
+def broken_pipe(exc):
+    """The reader of our stdout went away. Windows reports that as EINVAL as well as EPIPE."""
+    return isinstance(exc, BrokenPipeError) or (os.name == "nt" and getattr(exc, "errno", None) == errno.EINVAL)
+
+
+def drop_stdout():
+    """Point fd 1 at the null device so the flush at interpreter exit has nowhere to fail.
+
+    sys.stdout itself stays as it is. Without this Python prints 'Exception ignored ... BrokenPipeError'.
+    """
+    try:
+        fd = os.open(os.devnull, os.O_WRONLY)
+    except OSError:
+        return
+    try:
+        os.dup2(fd, sys.stdout.fileno())
+    except (OSError, ValueError, AttributeError):  # a stand-in stream without a file descriptor
+        pass
+    finally:
+        os.close(fd)
+
+
 def mark_onboarded():
     try:
         conn = db.connect()
@@ -99,7 +122,10 @@ def run_ledger(a):
     try:
         sys.stdout.write(text)
         sys.stdout.flush()
-    except BrokenPipeError:  # `harnesstat | head`: the reader left, nothing was shown
+    except OSError as exc:
+        if not broken_pipe(exc):
+            raise
+        drop_stdout()  # `harnesstat | head`: the reader left, nothing was shown
         return
     if first_run and not a.top_no_ingest:  # --no-ingest stays read-only
         mark_onboarded()
