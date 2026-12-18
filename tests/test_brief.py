@@ -2,6 +2,7 @@ import contextlib
 import gc
 import io
 import json
+import re
 import socket
 import tempfile
 import types
@@ -226,6 +227,37 @@ class WindowTest(Base):
         self.assertEqual((out["period"]["to"], out["requests_by_tool"]), ("2026-01-09", {"claude": 1}))
 
 
+DRIVE = re.compile(r"^[A-Za-z]:\\")
+
+
+def strings(node, field=""):
+    """Every string in a JSON-like value with the top-level field it sits under (dict keys included)."""
+    if isinstance(node, str):
+        yield field, node
+    elif isinstance(node, dict):
+        for k, v in node.items():
+            yield from strings(k, field or k)
+            yield from strings(v, field or k)
+    elif isinstance(node, list):
+        for v in node:
+            yield from strings(v, field)
+
+
+def path_violations(doc, seeds=()):
+    """Strings that look like a path, home folder, seeded secret or hostname, judged per value.
+
+    A model name such as 'cc/claude-sonnet-5-5' may contain '/', but only inside unpriced_models.
+    """
+    bad = []
+    for field, value in strings(doc):
+        pathlike = value.startswith(("/", "~", "\\\\")) or bool(DRIVE.match(value)) or "~" in value
+        seeded = any(seed in value for seed in seeds)
+        slashes = ("/" in value or "\\" in value) and field != "unpriced_models"
+        if pathlike or seeded or slashes:
+            bad.append(value)
+    return bad
+
+
 class PrivacyTest(Base):
     def test_nothing_identifying_reaches_the_output(self):
         secrets = ("/home/x/secret", "C:\\Users\\x", "sess-key-123", "devbox.local")
@@ -235,11 +267,23 @@ class PrivacyTest(Base):
                        ev("agy", "m-789", project="devbox.local:" + secrets[0])],
                       ingested=NOW - timedelta(hours=9), results={"claude": "ok", "agy": "err"})
             out = self.build()
-        text = json.dumps(out) + out["answer"]
-        for secret in secrets:
-            self.assertNotIn(secret, text)
-        for token in ("/", "~", "C:\\", "users", "secret", "m-123"):
-            self.assertNotIn(token, text.lower().replace("\\\\", "\\"), token)
+        self.assertEqual(path_violations(out, secrets), [])
+        self.assertIn("answer", {f for f, _ in strings(out)})  # the checker does walk the answer text
+
+    def test_model_names_with_a_slash_are_kept_verbatim(self):
+        self.seed([ev("opencode", "1", in_tok=5, model="cc/claude-sonnet-5-5")])
+        out = self.build()
+        self.assertEqual(out["unpriced_models"], ["cc/claude-sonnet-5-5"])
+        self.assertEqual(path_violations(out), [])
+
+    def test_checker_rejects_paths_even_inside_unpriced_models(self):
+        doc = {"unpriced_models": ["cc/claude-sonnet-5-5", "/x", "~/x", "C:\\x", "\\\\host\\share", "a~b"]}
+        self.assertEqual(path_violations(doc), ["/x", "~/x", "C:\\x", "\\\\host\\share", "a~b"])
+
+    def test_checker_rejects_slashes_outside_unpriced_models_and_seeds(self):
+        self.assertEqual(path_violations({"answer": "see a/b", "tools": {"x/y": 1}}), ["see a/b", "x/y"])
+        self.assertEqual(path_violations({"answer": "box devbox.local"}, ("devbox.local",)), ["box devbox.local"])
+        self.assertEqual(path_violations({"answer": "claude 100% (recorded tokens)", "x": ["2026-01-10"]}), [])
 
 
 class CliTest(Isolated):
