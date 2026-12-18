@@ -68,6 +68,16 @@ def _migrate(conn):
     conn.commit()
 
 
+def tilde(path):
+    """Display form of a path: under the home folder it becomes ~/..., otherwise unchanged."""
+    p, home = Path(path), Path.home()
+    try:
+        rel = p.relative_to(home).as_posix()
+    except ValueError:
+        return str(p)
+    return "~" if rel == "." else f"~/{rel}"
+
+
 def connect(path=None):
     path = Path(path or db_path())
     path.parent.mkdir(parents=True, exist_ok=True)

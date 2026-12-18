@@ -10,18 +10,6 @@ COMMON = (("--tool", {"choices": list(ingest.SOURCES)}), ("--no-ingest", {"actio
 BY = {"tool": "tools", "model": "models", "project": "projects"}
 
 
-def run_ingest(conn, quiet=False):
-    for name, mod in ingest.SOURCES.items():
-        try:
-            n = mod.scan(conn)
-        except Exception as exc:  # one broken source must not block the others
-            print(f"{name}: error: {exc}", file=sys.stderr)
-            continue
-        conn.commit()
-        if not quiet:
-            print(f"{name}: {'not found' if n is None else f'{n} events'}")
-
-
 def table(data, by):
     if by == "day":
         rows = {}
@@ -69,33 +57,36 @@ def main(argv=None):
         os.system("")  # enables ANSI escapes in the Windows console
 
     conn = db.connect()
-    if a.cmd == "ingest":
-        run_ingest(conn)
-    elif a.cmd == "profile":
-        if not a.no_ingest:
-            run_ingest(conn, quiet=True)
-        data = report.summary(conn, a.days or None)
-        card = profile.build(data)
-        if a.json:
-            json.dump(card, sys.stdout, indent=2)
-            print()
+    try:
+        if a.cmd == "ingest":
+            ingest.run_all(conn)
+        elif a.cmd == "profile":
+            if not a.no_ingest:
+                ingest.run_all(conn, quiet=True)
+            data = report.summary(conn, a.days or None)
+            card = profile.build(data)
+            if a.json:
+                json.dump(card, sys.stdout, indent=2)
+                print()
+            else:
+                print(term.render_card(card, window_label(a.days or None), term.color_on()))
+        elif a.cmd == "serve":
+            from .server import serve
+            if not a.no_ingest:
+                ingest.run_all(conn, quiet=True)
+            serve(a.port, ingest=not a.no_ingest)
         else:
-            print(term.render_card(card, window_label(a.days or None), term.color_on()))
-    elif a.cmd == "serve":
-        from .server import serve
-        if not a.no_ingest:
-            run_ingest(conn, quiet=True)
-        serve(a.port, ingest=not a.no_ingest)
-    else:
-        if not a.no_ingest:
-            run_ingest(conn, quiet=True)
-        days = PRESETS.get(a.cmd, getattr(a, "days", 30)) or None
-        data = report.summary(conn, days, a.tool)
-        if a.json:
-            json.dump(data, sys.stdout, indent=2)
-            print()
-        else:
-            table(data, a.by)
+            if not a.no_ingest:
+                ingest.run_all(conn, quiet=True)
+            days = PRESETS.get(a.cmd, getattr(a, "days", 30)) or None
+            data = report.summary(conn, days, a.tool)
+            if a.json:
+                json.dump(data, sys.stdout, indent=2)
+                print()
+            else:
+                table(data, a.by)
+    finally:
+        conn.close()
 
 
 if __name__ == "__main__":

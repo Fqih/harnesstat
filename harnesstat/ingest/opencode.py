@@ -3,7 +3,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-from ..db import norm_ts, upsert
+from ..db import tilde, norm_ts, upsert
 
 WATERMARK = "opencode:time_updated"
 
@@ -11,6 +11,13 @@ WATERMARK = "opencode:time_updated"
 def db_file():
     base = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
     return Path(base) / "opencode" / "opencode.db"
+
+
+HAS_TOKENS = True  # logs carry token counts
+
+
+def locations():
+    return [tilde(db_file())]
 
 
 def scan(conn):

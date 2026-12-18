@@ -3,11 +3,19 @@ import json
 import os
 from pathlib import Path
 
-from ..db import changed, mark, norm_ts, upsert
+from ..db import tilde, changed, mark, norm_ts, upsert
 
 
 def root():
     return Path(os.environ.get("HARNESSTAT_AGY_DIR") or Path.home() / ".gemini/antigravity-cli")
+
+
+# Token counts are protobuf blobs we cannot read. Rows have in/out of 0 meaning "unknown", not "none".
+HAS_TOKENS = False
+
+
+def locations():
+    return [tilde(root())]
 
 
 def scan(conn):

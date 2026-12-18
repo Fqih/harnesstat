@@ -2,11 +2,18 @@ import json
 import os
 from pathlib import Path
 
-from ..db import changed, mark, norm_ts, upsert
+from ..db import tilde, changed, mark, norm_ts, upsert
 
 
 def root():
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+
+
+HAS_TOKENS = True  # logs carry token counts
+
+
+def locations():
+    return [tilde(root())]
 
 
 def scan(conn):

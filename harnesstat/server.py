@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import db, profile, report
-from .cli import run_ingest
+from .ingest import run_all
 
 INDEX = Path(__file__).parent / "web" / "index.html"
 REFRESH_SECONDS = 60
@@ -38,7 +38,7 @@ def make_handler(port, ingest=True):
                 with lock:
                     import time
                     if ingest and time.time() - last[0] > REFRESH_SECONDS:
-                        run_ingest(conn, quiet=True)
+                        run_all(conn, quiet=True)
                         last[0] = time.time()
                 data = report.summary(conn, days, tool)
                 data["profile"] = profile.build(data)
