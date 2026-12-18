@@ -1,0 +1,328 @@
+import contextlib
+import gc
+import io
+import json
+import socket
+import tempfile
+import types
+import unittest
+import warnings
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+from harnesstat import brief, cli, db, ingest
+from tests.test_cli import Isolated
+
+NOW = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
+FULL = {"v": int, "status": str, "period": dict, "ingest": dict, "coverage": dict, "tools": dict,
+        "requests_by_tool": dict, "requests_only": dict, "cost": dict, "unpriced_models": list, "answer": str}
+SHORT = {"v": int, "status": str, "answer": str}
+NESTED = {
+    "period": {"days": int, "from": str, "to": str},
+    "ingest": {"last_ingest": (str, type(None)), "failures": list},
+    "cost": {"status": str, "usd": (float, type(None))},
+}
+PER = {"coverage": {"first_log": str, "days_with_logs": int, "days_in_period": int},
+       "tools": {"requests": int, "tokens_in_out": int, "tokens_share": float}}
+
+
+def shape(case, doc, spec):
+    case.assertEqual(set(doc), set(spec))
+    for key, kind in spec.items():
+        case.assertIsInstance(doc[key], kind, key)
+        case.assertIsNot(type(doc[key]), bool)
+
+
+def validate(case, doc):
+    """Hand-written schema check: exact key sets and types, for every status."""
+    case.assertIn(doc["status"], {"not_initialized", "partial", "stale", "ok"})
+    if doc["status"] == "not_initialized":
+        return shape(case, doc, SHORT)
+    shape(case, doc, FULL)
+    for key, spec in NESTED.items():
+        case.assertEqual(set(doc[key]), set(spec))
+        for k, kind in spec.items():
+            case.assertIsInstance(doc[key][k], kind, f"{key}.{k}")
+    for key, spec in PER.items():
+        for tool, entry in doc[key].items():
+            case.assertEqual(set(entry), set(spec), tool)
+            for k, kind in spec.items():
+                case.assertIsInstance(entry[k], kind, f"{key}.{tool}.{k}")
+    for key in ("requests_by_tool", "requests_only"):
+        case.assertTrue(all(isinstance(v, int) for v in doc[key].values()))
+    case.assertIn(doc["cost"]["status"], {"unpriced", "partial", "priced"})
+    if doc["cost"]["status"] != "priced":
+        case.assertIsNone(doc["cost"]["usd"])
+
+
+def ev(tool, msg, ts="2026-01-09 10:00:00", **kw):
+    return {"tool": tool, "session_id": "s", "msg_id": msg, "ts": ts, "model": "m-a", "offset_minutes": 0, **kw}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.conn = db.connect(self.tmp / "u.db")
+        self.addCleanup(self.conn.close)
+        for patcher in (mock.patch("harnesstat.db.offset_for", return_value=0),
+                        mock.patch.dict("os.environ", {"HARNESSTAT_PRICING": str(self.tmp / "pricing.toml")})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def seed(self, rows, ingested=NOW - timedelta(hours=1), results=None):
+        db.upsert(self.conn, rows)
+        if ingested:
+            db.record_run(self.conn, results or {"claude": "ok"}, now=ingested)
+        self.conn.commit()
+
+    def build(self, days=7, now=NOW):
+        out = brief.build(self.conn, days, now)
+        validate(self, out)
+        return out
+
+    def prices(self, text):
+        (self.tmp / "pricing.toml").write_text(text)
+
+
+class StatusTest(Base):
+    def test_every_status_has_the_exact_schema(self):
+        self.assertEqual(brief.build(None, 7, NOW)["status"], "not_initialized")
+        validate(self, brief.build(None, 7, NOW))
+        self.seed([ev("claude", "1", in_tok=5)])
+        self.assertEqual(self.build()["status"], "ok")
+        self.assertEqual(self.build(now=NOW + timedelta(hours=9))["status"], "stale")
+        db.record_run(self.conn, {"agy": "err"}, now=NOW)
+        self.conn.commit()
+        self.assertEqual(self.build()["status"], "partial")
+
+    def test_no_database_or_empty_never_ingested_is_not_initialized(self):
+        for conn in (None, self.conn):
+            out = brief.build(conn, 7, NOW)
+            self.assertEqual(out["status"], "not_initialized")
+            self.assertEqual(set(out), {"v", "status", "answer"})
+
+    def test_ingested_but_no_events_is_ok_with_its_own_answer(self):
+        db.record_run(self.conn, {"claude": "ok"}, now=NOW - timedelta(hours=1))
+        self.conn.commit()
+        out = self.build()
+        self.assertEqual((out["status"], out["answer"]), ("ok", "No supported logs found."))
+
+    def test_stale_boundary_is_strictly_older_than_six_hours(self):
+        self.seed([ev("claude", "1", in_tok=5)], ingested=NOW - brief.STALE_AFTER)
+        self.assertEqual(self.build()["status"], "ok")
+        db.record_run(self.conn, {"claude": "ok"}, now=NOW - brief.STALE_AFTER - timedelta(seconds=1))
+        self.conn.commit()
+        out = self.build()
+        self.assertEqual(out["status"], "stale")
+        self.assertTrue(out["answer"].endswith(
+            "Data is stale (last ingest 2026-01-10T05:59:59Z); run harnesstat brief --refresh."))
+
+    def test_events_with_no_last_ingest_are_stale(self):
+        self.seed([ev("claude", "1", in_tok=5)], ingested=None)
+        out = self.build()
+        self.assertEqual((out["status"], out["ingest"]["last_ingest"]), ("stale", None))
+
+    def test_partial_and_stale_are_both_in_the_answer(self):
+        self.seed([ev("claude", "1", in_tok=5)], ingested=NOW - timedelta(hours=9), results={"claude": "ok", "agy": "err"})
+        out = self.build()
+        self.assertEqual(out["status"], "partial")
+        self.assertEqual(out["ingest"]["failures"], ["agy"])
+        self.assertTrue(out["answer"].startswith("partial: agy failed; data 9h old. claude 100% (recorded tokens)"))
+
+    def test_partial_alone_does_not_claim_stale(self):
+        self.seed([ev("claude", "1", in_tok=5)], results={"claude": "ok", "agy": "err"})
+        self.assertEqual(self.build()["answer"], "partial: agy failed. claude 100% (recorded tokens)")
+
+
+class UnitsTest(Base):
+    def test_agy_is_requests_only_and_never_in_token_shares(self):
+        self.seed([ev("claude", "1", in_tok=2000, out_tok=1000, cache_read=999999), ev("codex", "1", in_tok=500, out_tok=500),
+                   *[ev("agy", str(i)) for i in range(58)]])
+        out = self.build()
+        self.assertEqual(sorted(out["tools"]), ["claude", "codex"])
+        self.assertEqual(out["tools"]["claude"], {"requests": 1, "tokens_in_out": 3000, "tokens_share": 0.75})
+        self.assertEqual(out["tools"]["codex"]["tokens_share"], 0.25)
+        self.assertEqual(out["requests_only"], {"agy": 58})
+        self.assertEqual(out["requests_by_tool"], {"agy": 58, "claude": 1, "codex": 1})
+        self.assertEqual(out["answer"], "claude 75%, codex 25% (recorded tokens); agy 58 req, tokens unavailable")
+
+    def test_only_agy_has_no_percentages(self):
+        self.seed([ev("agy", "1"), ev("agy", "2")])
+        self.assertEqual(self.build()["answer"], "agy 2 req, tokens unavailable")
+
+    def test_ties_sort_by_name_and_percents_round_half_up(self):
+        self.seed([ev("opencode", "1", in_tok=5), ev("codex", "1", in_tok=5)])
+        self.assertEqual(self.build()["answer"], "codex 50%, opencode 50% (recorded tokens)")
+        db_rows = [ev("claude", "2", in_tok=1), ev("codex", "2", in_tok=7)]  # 12.5% and 87.5%, not forced to 100
+        self.conn.execute("DELETE FROM events")
+        self.seed(db_rows)
+        self.assertEqual(self.build()["answer"], "codex 88%, claude 13% (recorded tokens)")
+
+    def test_no_activity_in_window(self):
+        self.seed([ev("claude", "1", ts="2025-06-01 10:00:00", in_tok=5)])
+        out = self.build()
+        self.assertEqual((out["answer"], out["tools"], out["requests_by_tool"]), ("No activity in the last 7 days.", {}, {}))
+        self.assertEqual(out["coverage"]["claude"]["days_with_logs"], 0)
+
+
+class CostTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.seed([ev("claude", "1", in_tok=1_000_000), ev("claude", "2", in_tok=1_000_000, model="m-b")])
+
+    def test_unpriced_when_no_price_matches(self):
+        out = self.build()
+        self.assertEqual((out["cost"], out["unpriced_models"]), ({"status": "unpriced", "usd": None}, ["m-a", "m-b"]))
+
+    def test_partial_keeps_usd_null(self):
+        self.prices('[[price]]\nmatch = "m-a"\ninput = 3.0\n')
+        out = self.build()
+        self.assertEqual((out["cost"], out["unpriced_models"]), ({"status": "partial", "usd": None}, ["m-b"]))
+
+    def test_priced_reports_usd(self):
+        self.prices('[[price]]\nmatch = "m-*"\ninput = 3.0\n')
+        out = self.build()
+        self.assertEqual((out["cost"], out["unpriced_models"]), ({"status": "priced", "usd": 6.0}, []))
+
+    def test_cost_reported_by_the_harness_counts_as_priced(self):
+        self.conn.execute("DELETE FROM events")
+        self.seed([ev("opencode", "1", in_tok=10, cost=0.5)])
+        self.assertEqual(self.build()["cost"], {"status": "priced", "usd": 0.5})
+
+
+class WindowTest(Base):
+    def test_days_in_period_counts_only_days_since_first_log(self):
+        self.seed([ev("claude", "1", ts="2026-01-08 10:00:00", in_tok=1), ev("claude", "2", ts="2026-01-09 10:00:00", in_tok=1),
+                   ev("codex", "1", ts="2025-12-01 10:00:00", in_tok=1), ev("codex", "2", ts="2026-01-05 10:00:00", in_tok=1)])
+        out = self.build(days=7)  # window 2026-01-04 .. 2026-01-10
+        self.assertEqual(out["period"], {"days": 7, "from": "2026-01-04", "to": "2026-01-10"})
+        self.assertEqual(out["coverage"]["claude"], {"first_log": "2026-01-08", "days_with_logs": 2, "days_in_period": 3})
+        self.assertEqual(out["coverage"]["codex"], {"first_log": "2025-12-01", "days_with_logs": 1, "days_in_period": 7})
+
+    def test_window_is_trailing_calendar_days_including_today(self):
+        self.seed([ev("claude", "1", ts="2026-01-09 10:00:00", in_tok=1), ev("claude", "2", ts="2026-01-08 10:00:00", in_tok=1)])
+        self.assertEqual(self.build(days=1)["requests_by_tool"], {})
+        self.assertEqual(self.build(days=2)["requests_by_tool"], {"claude": 1})
+        self.assertEqual(self.build(days=3)["requests_by_tool"], {"claude": 2})
+
+    def test_days_are_bounds_checked(self):
+        for bad in (0, -1, brief.MAX_DAYS + 1):
+            with self.assertRaises(ValueError):
+                brief.build(self.conn, bad, NOW)
+        self.seed([ev("claude", "1", in_tok=1)])
+        self.assertEqual(self.build(days=brief.MAX_DAYS)["period"]["days"], brief.MAX_DAYS)
+
+    def test_stored_offset_decides_the_local_day(self):
+        # 2026-01-09 23:30 UTC with +420 stored is 2026-01-10 06:30 local; with 0 stored it is still the 9th
+        self.seed([ev("claude", "far", ts="2026-01-09 23:30:00", offset_minutes=420, in_tok=1),
+                   ev("claude", "utc", ts="2026-01-09 23:30:00", offset_minutes=0, in_tok=1)])
+        now = datetime(2026, 1, 9, 20, 0, tzinfo=timezone.utc)  # 2026-01-10 03:00 where the offset is +420
+        with mock.patch("harnesstat.db.offset_for", return_value=420):
+            out = self.build(days=1, now=now)
+        self.assertEqual((out["period"]["to"], out["requests_by_tool"]), ("2026-01-10", {"claude": 1}))
+        out = self.build(days=1, now=now)  # offset 0 now: today is the 9th, so only the offset-0 row counts
+        self.assertEqual((out["period"]["to"], out["requests_by_tool"]), ("2026-01-09", {"claude": 1}))
+
+
+class PrivacyTest(Base):
+    def test_nothing_identifying_reaches_the_output(self):
+        secrets = ("/home/x/secret", "C:\\Users\\x", "sess-key-123", "devbox.local")
+        with mock.patch.object(socket, "gethostname", return_value="devbox.local"):
+            self.seed([ev("claude", "m-123", project=secrets[0], in_tok=5, session_id=secrets[2]),
+                       ev("codex", "m-456", project=secrets[1], in_tok=7, session_id="devbox.local"),
+                       ev("agy", "m-789", project="devbox.local:" + secrets[0])],
+                      ingested=NOW - timedelta(hours=9), results={"claude": "ok", "agy": "err"})
+            out = self.build()
+        text = json.dumps(out) + out["answer"]
+        for secret in secrets:
+            self.assertNotIn(secret, text)
+        for token in ("/", "~", "C:\\", "users", "secret", "m-123"):
+            self.assertNotIn(token, text.lower().replace("\\\\", "\\"), token)
+
+
+class CliTest(Isolated):
+    def brief(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = None
+            try:
+                cli.main(["brief", *args])
+            except SystemExit as exc:
+                code = exc.code
+        return out.getvalue(), err.getvalue(), code
+
+    def test_missing_database_is_not_initialized_and_nothing_is_created(self):
+        out, err, _ = self.brief()
+        doc = json.loads(out)
+        validate(self, doc)
+        self.assertEqual(set(doc), {"v", "status", "answer"})
+        self.assertFalse(db.db_path().exists())
+        self.assertEqual(list(self.tmp.glob("u.db*")), [])
+        self.assertEqual(err, "")
+
+    def test_default_reads_the_snapshot_and_never_ingests(self):
+        with mock.patch.object(cli.ingest, "run_all") as run_all:
+            self.brief()
+            self.brief("--json", "--days", "3")
+        run_all.assert_not_called()
+
+    def test_refresh_ingests_first_and_prints_exactly_one_json_document(self):
+        out, err, _ = self.brief("--refresh", "--json", "--days", "30")
+        doc = json.loads(out)  # raises if there is more than one document or any stray text
+        validate(self, doc)
+        self.assertEqual(doc["coverage"]["claude"]["first_log"], "2026-01-02")  # read from the log just ingested
+        self.assertEqual(err, "")
+
+    def test_refresh_calls_ingest_once(self):
+        with mock.patch.object(cli.ingest, "run_all") as run_all:
+            self.brief("--refresh")
+        self.assertEqual(run_all.call_count, 1)
+
+    def test_failing_source_prints_only_tool_and_type_on_stderr(self):
+        def scan(conn):
+            raise PermissionError(13, "denied", "/home/x/secret")
+        failing = types.SimpleNamespace(scan=scan)
+        with mock.patch.dict(ingest.SOURCES, {"claude": failing}, clear=True):
+            out, err, _ = self.brief("--refresh")
+        self.assertEqual(err, "claude: PermissionError\n")
+        self.assertNotIn("/home/x/secret", out)
+        self.assertEqual(json.loads(out)["status"], "not_initialized")
+
+    def test_bad_days_are_rejected(self):
+        for bad in ("0", "-3", str(brief.MAX_DAYS + 1), "x", "2.5"):
+            out, err, code = self.brief("--days", bad)
+            self.assertEqual((out, code), ("", 2), bad)
+
+    def test_brief_never_asks_a_source_where_it_looks(self):
+        boom = mock.Mock(side_effect=AssertionError("brief must not touch source locations"))
+        with contextlib.ExitStack() as stack:
+            for mod in ingest.SOURCES.values():
+                for name in ("locations", "root", "db_file"):
+                    if hasattr(mod, name):
+                        stack.enter_context(mock.patch.object(mod, name, boom))
+            self.brief()
+            ingest_conn = db.connect()
+            self.addCleanup(ingest_conn.close)
+            db.upsert(ingest_conn, [ev("claude", "1", in_tok=1)])
+            db.record_run(ingest_conn, {"claude": "ok"})
+            ingest_conn.commit()
+            out, err, _ = self.brief()
+        boom.assert_not_called()
+        self.assertEqual(err, "")
+        validate(self, json.loads(out))
+
+    def test_unreadable_database_prints_only_the_exception_type(self):
+        db.db_path().parent.mkdir(parents=True, exist_ok=True)
+        db.db_path().write_bytes(b"this is not a sqlite database" * 40)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            out, err, code = self.brief()
+            gc.collect()
+        self.assertEqual((out, err, code), ("", "brief: DatabaseError\n", 1))
+        self.assertEqual([w for w in caught if issubclass(w.category, ResourceWarning)], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

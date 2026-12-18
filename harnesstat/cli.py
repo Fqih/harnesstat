@@ -1,9 +1,11 @@
 import argparse
 import json
 import os
+import sqlite3
 import sys
+from datetime import datetime, timezone
 
-from . import __version__, db, ingest, profile, report, term
+from . import __version__, brief, db, ingest, profile, report, term
 
 PRESETS = {"today": 1, "week": 7, "month": 30}
 COMMON = (("--tool", {"choices": list(ingest.SOURCES)}), ("--no-ingest", {"action": "store_true", "help": "skip refreshing from logs first"}))
@@ -23,6 +25,31 @@ def table(data, by):
     print(term.render_table(rows, by, data["unpriced_models"], term.color_on()))
 
 
+def days_arg(text):
+    try:
+        return brief.check_days(int(text))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be a whole number from 1 to {brief.MAX_DAYS}") from None
+
+
+def run_brief(a):
+    """Prints one JSON document. Never creates the database: only --refresh does, by ingesting."""
+    if a.refresh:
+        writer = db.connect()
+        try:
+            ingest.run_all(writer, quiet=True)
+        finally:
+            writer.close()
+    conn = db.connect_ro()
+    try:
+        out = brief.build(conn, a.days, datetime.now(timezone.utc))
+    finally:
+        if conn:
+            conn.close()
+    json.dump(out, sys.stdout, indent=2)
+    print()
+
+
 def window_label(days):
     return {None: "all time", 1: "today", 7: "last 7 days", 30: "last 30 days"}.get(days, f"last {days} days")
 
@@ -30,7 +57,7 @@ def window_label(days):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="harnesstat", description="Unified usage stats for AI coding harnesses.")
     ap.add_argument("--version", action="version", version=__version__)
-    sub = ap.add_subparsers(dest="cmd", metavar="{profile,today,week,month,report,ingest,serve}")
+    sub = ap.add_subparsers(dest="cmd", metavar="{profile,today,week,month,report,ingest,serve,brief}")
     sub.add_parser("ingest", help="read harness logs into the local database")
     pf = sub.add_parser("profile", help="your character card (default)")
     pf.add_argument("--days", type=int, default=0, help="window in days, 0 = all time")
@@ -44,6 +71,10 @@ def main(argv=None):
         p.add_argument("--tool", choices=list(ingest.SOURCES))
         p.add_argument("--json", action="store_true", help="machine-readable output")
         p.add_argument("--no-ingest", action="store_true", help="skip refreshing from logs first")
+    b = sub.add_parser("brief", help="one JSON document for agents (reads the stored data, no ingest)")
+    b.add_argument("--json", action="store_true", help="accepted for symmetry; the output is always JSON")
+    b.add_argument("--days", type=days_arg, default=7, help=f"trailing calendar days, today included (1-{brief.MAX_DAYS})")
+    b.add_argument("--refresh", action="store_true", help="ingest first (default: read the stored snapshot)")
     s = sub.add_parser("serve", help="local web dashboard")
     s.add_argument("--port", type=int, default=8787)
     s.add_argument("--no-ingest", action="store_true")
@@ -55,6 +86,13 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8", errors="replace")
     if os.name == "nt":
         os.system("")  # enables ANSI escapes in the Windows console
+
+    if a.cmd == "brief":
+        try:
+            return run_brief(a)
+        except sqlite3.Error as exc:  # the exception text can name the database file
+            print(f"brief: {type(exc).__name__}", file=sys.stderr)
+            sys.exit(1)
 
     conn = db.connect()
     try:

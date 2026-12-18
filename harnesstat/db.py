@@ -96,7 +96,12 @@ def connect_ro(path=None):
     if not path.is_file():
         return None
     conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
-    if _outdated(conn):
+    try:
+        outdated = _outdated(conn)
+    except BaseException:  # a corrupt file raises here; do not leave the handle open
+        conn.close()
+        raise
+    if outdated:
         conn.close()
         return connect(path)
     return conn
