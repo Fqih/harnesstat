@@ -21,11 +21,11 @@ COLS = ("tool", "session_id", "msg_id", "ts", "project", "model", "in_tok",
 
 
 def db_path():
-    env = os.environ.get("AI_USAGE_DB")
+    env = os.environ.get("HARNESSTAT_DB")
     if env:
         return Path(env)
     base = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
-    return Path(base) / "ai-usage" / "usage.db"
+    return Path(base) / "harnesstat" / "usage.db"
 
 
 def connect(path=None):

@@ -16,7 +16,7 @@ def db_file():
 def scan(conn):
     if not db_file().is_file():
         return None
-    src = sqlite3.connect(f"file:{db_file()}?mode=ro", uri=True)
+    src = sqlite3.connect(f"{db_file().as_uri()}?mode=ro", uri=True)
     wm = (conn.execute("SELECT mtime FROM files WHERE path=?", (WATERMARK,)).fetchone() or (0,))[0]
     cur = src.execute(
         "SELECT m.id, m.session_id, m.time_created, m.time_updated, m.data, s.directory "

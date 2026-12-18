@@ -6,7 +6,7 @@ from pathlib import Path
 
 def path():
     base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
-    return Path(os.environ.get("AI_USAGE_PRICING") or Path(base) / "ai-usage" / "pricing.toml")
+    return Path(os.environ.get("HARNESSTAT_PRICING") or Path(base) / "harnesstat" / "pricing.toml")
 
 
 def load():

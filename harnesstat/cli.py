@@ -51,7 +51,7 @@ def table(data, by):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="ai-usage", description="Unified usage stats for AI coding harnesses.")
+    ap = argparse.ArgumentParser(prog="harnesstat", description="Unified usage stats for AI coding harnesses.")
     ap.add_argument("--version", action="version", version=__version__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ingest", help="read harness logs into the local database")

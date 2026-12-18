@@ -53,7 +53,7 @@ def make_handler(port):
 
 def serve(port=8787):
     srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(port))
-    print(f"ai-usage dashboard: http://127.0.0.1:{port}  (Ctrl+C to stop)")
+    print(f"harnesstat dashboard: http://127.0.0.1:{port}  (Ctrl+C to stop)")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

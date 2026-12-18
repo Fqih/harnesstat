@@ -1,5 +1,5 @@
 # USD per 1M tokens. First pattern that matches the model id wins (fnmatch).
-# Copy to ~/.config/ai-usage/pricing.toml and fill in the real prices.
+# Copy to ~/.config/harnesstat/pricing.toml and fill in the real prices.
 # Costs reported by the harness itself (opencode) always take precedence.
 # Models without a match are shown as "unpriced" and excluded from cost totals.
 

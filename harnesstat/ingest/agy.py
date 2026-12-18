@@ -7,7 +7,7 @@ from ..db import changed, mark, norm_ts, upsert
 
 
 def root():
-    return Path(os.environ.get("AI_USAGE_AGY_DIR") or Path.home() / ".gemini/antigravity-cli")
+    return Path(os.environ.get("HARNESSTAT_AGY_DIR") or Path.home() / ".gemini/antigravity-cli")
 
 
 def scan(conn):

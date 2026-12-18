@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ai_usage import db, ingest, report
+from harnesstat import db, ingest, report
 
 
 def write_jsonl(path, records):
@@ -17,8 +17,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.env = {"CLAUDE_CONFIG_DIR": self.tmp / "claude", "CODEX_HOME": self.tmp / "codex",
-                    "XDG_DATA_HOME": self.tmp / "data", "AI_USAGE_AGY_DIR": self.tmp / "agy",
-                    "AI_USAGE_PRICING": self.tmp / "pricing.toml"}
+                    "XDG_DATA_HOME": self.tmp / "data", "HARNESSTAT_AGY_DIR": self.tmp / "agy",
+                    "HARNESSTAT_PRICING": self.tmp / "pricing.toml"}
         self.old = {k: os.environ.get(k) for k in self.env}
         os.environ.update({k: str(v) for k, v in self.env.items()})
         self.conn = db.connect(self.tmp / "u.db")

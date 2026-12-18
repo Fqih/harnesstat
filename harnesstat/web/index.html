@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ai-usage</title>
+<title>harnesstat</title>
 <style>
 :root{--bg:#fafaf9;--card:#fff;--fg:#1c1917;--mute:#78716c;--line:#e7e5e4;--c0:#d97757;--c1:#4f7cac;--c2:#5b9a6b;--c3:#b5892f;--c4:#8b6bb0;--heat:#d97757}
 @media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1d1b;--fg:#ececea;--mute:#9b9a94;--line:#2e2c29}}
@@ -42,7 +42,7 @@ th{color:var(--mute);font-weight:500}
 <body>
 <main>
 <header>
-  <h1>ai-usage</h1>
+  <h1>harnesstat</h1>
   <div class="ctl">
     <select id="metric">
       <option value="n">Requests</option>
@@ -132,7 +132,7 @@ function render(d) {
   $("sessions").innerHTML = "<tr><th>Tool</th><th>Project</th><th>Reqs</th><th>In</th><th>Out</th><th>Cache</th><th>Cost</th><th>Last</th></tr>" +
     d.sessions.map(s => `<tr><td>${esc(s.tool)}</td><td title="${esc(s.project)}">${esc((s.project || "").split("/").slice(-2).join("/"))}</td><td>${s.n}</td><td>${fmt(s.in_tok)}</td><td>${fmt(s.out_tok)}</td><td>${fmt(s.cache_read + s.cache_write)}</td><td>$${s.cost.toFixed(2)}</td><td>${esc((s.last || "").slice(0, 16))}</td></tr>`).join("");
   $("note").textContent = d.unpriced_models.length
-    ? "Cost excludes unpriced models: " + d.unpriced_models.join(", ") + ". Add them to ~/.config/ai-usage/pricing.toml."
+    ? "Cost excludes unpriced models: " + d.unpriced_models.join(", ") + ". Add them to ~/.config/harnesstat/pricing.toml."
     : "";
 }
 
