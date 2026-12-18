@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 
 from . import pricing
+from .db import LOCAL_TS
 
 SUMS = ("n", "in_tok", "out_tok", "cache_read", "cache_write", "reasoning", "cost")
 
@@ -8,7 +9,7 @@ SUMS = ("n", "in_tok", "out_tok", "cache_read", "cache_write", "reasoning", "cos
 def _where(days, tool):
     sql, args = "WHERE 1=1", []
     if days:
-        sql += " AND date(ts,'localtime') >= ?"
+        sql += f" AND date({LOCAL_TS}) >= ?"
         args.append((date.today() - timedelta(days=days - 1)).isoformat())
     if tool:
         sql += " AND tool = ?"
@@ -26,8 +27,8 @@ def _priced(prices, model, r):
 def groups(conn, days=None, tool=None, keys=("day", "tool", "model", "project")):
     """Rows grouped by `keys` plus model; cost is computed per model so pricing stays exact."""
     where, args = _where(days, tool)
-    expr = {"day": "date(ts,'localtime')", "tool": "tool", "model": "model", "project": "project",
-            "session": "tool || '|' || session_id", "heat": "strftime('%w|%H', ts, 'localtime')"}
+    expr = {"day": f"date({LOCAL_TS})", "tool": "tool", "model": "model", "project": "project",
+            "session": "tool || '|' || session_id", "heat": f"strftime('%w|%H', {LOCAL_TS})"}
     cols = [expr[k] for k in keys] + ([] if "model" in keys else ["model"])
     sql = (f"SELECT {','.join(cols)}, count(*), sum(in_tok), sum(out_tok), sum(cache_read), sum(cache_write), "
            f"sum(reasoning), sum(coalesce(cost,0)), max(ts) FROM events {where} GROUP BY {','.join(cols)}")

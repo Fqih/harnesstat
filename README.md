@@ -86,6 +86,10 @@ Logs rarely contain prices, so cost is computed at query time from `~/.config/ha
 
 Database: `~/.local/share/harnesstat/usage.db` (`$HARNESSTAT_DB` to override). One row per request, keyed by `(tool, session_id, msg_id)`, so re-ingesting is idempotent.
 
+### Time zones
+
+Logs record UTC, not where you were. Each request stores a UTC offset in minutes (`offset_minutes`), taken from this machine's timezone rules for that request's own timestamp, so daylight saving is right. The offset is frozen when the request is first ingested and kept on re-ingest. Rows written before this column existed are backfilled the same way using the rules of the machine that runs the migration, so if you have moved timezone, days before the move may be off by the difference. Days, streaks and peak hour all use the stored offset. No timezone database is needed.
+
 ## Development
 
 ```bash
