@@ -190,6 +190,55 @@ class PercentTest(Base):
         self.assertEqual(self.build()["answer"], "agy 1 req, claude 1 req, tokens unavailable")
 
 
+class LastRunTest(Base):
+    def test_fresh_machine_where_nothing_exists_is_ok_not_uninitialized(self):
+        db.record_run(self.conn, {"claude": "unused", "codex": "unused", "opencode": "unused", "agy": "unused"}, now=NOW)
+        self.conn.commit()
+        out = self.build()
+        self.assertEqual((out["status"], out["answer"], out["ingest"]), ("ok", "No supported logs found.", {"last_ingest": None, "failures": []}))
+
+    def test_no_events_and_never_ran_is_not_initialized(self):
+        self.assertEqual(self.build()["status"], "not_initialized")
+
+    def test_no_events_and_every_source_failed_names_the_tools(self):
+        db.record_run(self.conn, {"claude": "err", "codex": "err", "agy": "unused"}, now=NOW)
+        self.conn.commit()
+        self.assertEqual(self.build()["answer"], "ingest failed: claude, codex")
+
+    def test_no_events_with_one_failure_and_one_success_is_partial(self):
+        db.record_run(self.conn, {"claude": "ok", "codex": "err"}, now=NOW)
+        self.conn.commit()
+        self.assertEqual(self.build()["status"], "partial")
+
+    def test_events_and_latest_run_failed_everywhere_is_partial_never_not_initialized(self):
+        self.seed([ev("claude", "1", in_tok=5)], ingested=NOW - timedelta(hours=1))
+        db.record_run(self.conn, {"claude": "err", "codex": "err"}, now=NOW)
+        self.conn.commit()
+        out = self.build()
+        self.assertEqual((out["status"], out["tools"]["claude"]["tokens_in_out"]), ("partial", 5))
+        self.assertEqual(out["answer"], "partial: claude, codex failed. claude 100% (recorded tokens)")
+        old = self.build(now=NOW + timedelta(hours=8))
+        self.assertTrue(old["answer"].startswith("partial: claude, codex failed; data 9h old. claude 100%"))
+
+    def test_legacy_database_with_events_and_no_run_is_stale(self):
+        self.seed([ev("claude", "1", in_tok=5)], ingested=None)
+        self.assertIsNone(db.last_run(self.conn))
+        self.assertEqual(self.build()["status"], "stale")
+
+    def test_no_events_and_an_old_run_is_stale(self):
+        db.record_run(self.conn, {"claude": "unused"}, now=NOW - timedelta(hours=9))
+        self.conn.commit()
+        self.assertEqual(self.build()["status"], "stale")
+
+    def test_last_run_is_never_in_the_output(self):
+        self.seed([ev("claude", "1", in_tok=5)])
+        db.record_run(self.conn, {"claude": "ok"}, now=NOW)
+        self.conn.commit()
+        out = self.build()
+        self.assertNotIn("last_run", json.dumps(out))
+        self.assertEqual(set(out), set(FULL))
+
+
 class AllFailedTest(Base):
     def test_first_ingest_failing_everywhere_names_the_tools_only(self):
         db.record_run(self.conn, {"claude": "err", "codex": "err", "agy": "unused"}, now=NOW)

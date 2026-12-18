@@ -70,11 +70,13 @@ def _age(last, now):
     return None if last is None else now - datetime.strptime(last, STAMP).replace(tzinfo=timezone.utc)
 
 
-def notes(failures, last, now):
+def notes(failures, last, now, check_age=True):
     """Short text for what is wrong with the data, or '' when nothing is: 'partial: agy failed; data 9h old'."""
     age = _age(last, now)
     parts = [f"partial: {', '.join(failures)} failed"] if failures else []
-    if age is None:
+    if not check_age:
+        pass
+    elif age is None:
         parts.append("never ingested")
     elif age > STALE_AFTER:
         parts.append(f"data {int(age.total_seconds() // 3600)}h old")
@@ -99,9 +101,11 @@ def build(conn, days, now):
     event_count = conn.execute("SELECT count(*) FROM events").fetchone()[0]
     last = db.last_ingest(conn)
     failures = db.failed_tools(conn)
-    if not event_count and last is None:
-        return _not_initialized(failures)
-    age = _age(last, now)
+    all_failed = db.latest_run_failed_everywhere(conn)
+    if not event_count and (db.last_run(conn) is None or all_failed):
+        return _not_initialized(failures if all_failed else ())
+    seen = last if event_count else db.last_run(conn)  # with no events, "when did we last look" is the last run
+    age = _age(seen, now)
     stale = age is None or age > STALE_AFTER
     status = "partial" if failures else "stale" if stale else "ok"
 
@@ -146,7 +150,7 @@ def build(conn, days, now):
         "requests_only": dict(sorted(requests_only.items())),
         "cost": {"status": cost_status, "usd": usd},
         "unpriced_models": unpriced,
-        "answer": _answer(body, failures, last, now, stale),
+        "answer": _answer(body, failures, seen, now, stale),
     }
 
 

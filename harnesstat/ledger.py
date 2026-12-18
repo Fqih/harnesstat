@@ -34,7 +34,8 @@ def state(doc):
 
 
 def _status_line(doc, now):
-    return brief.notes(doc["ingest"]["failures"], doc["ingest"]["last_ingest"], now)
+    # with no events at all the age of the last ingest says nothing (a fresh machine has none)
+    return brief.notes(doc["ingest"]["failures"], doc["ingest"]["last_ingest"], now, check_age=bool(doc["coverage"]))
 
 
 def _rows(doc, nodash):

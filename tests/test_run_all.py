@@ -117,6 +117,22 @@ class RollbackTest(Base):
         self.assertFalse(self.conn.in_transaction)
 
 
+class LastRunTest(Base):
+    def test_every_normal_finish_stamps_last_run_even_when_all_unused(self):
+        self.run_all({"a": absent(), "b": absent()})
+        self.assertEqual(len(self.committed("SELECT value FROM meta WHERE key='last_run'")), 1)
+        self.assertEqual(self.committed("SELECT 1 FROM meta WHERE key='last_ingest'"), [])
+
+    def test_quiet_runs_stamp_it_too(self):
+        self.run_all({"a": source("a", n=1)}, quiet=True)
+        self.assertEqual(len(self.committed("SELECT 1 FROM meta WHERE key='last_run'")), 1)
+
+    def test_keyboard_interrupt_leaves_it_unset(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_all({"a": source("a", n=1), "b": source("b", raises=KeyboardInterrupt())})
+        self.assertEqual(self.committed("SELECT 1 FROM meta WHERE key='last_run'"), [])
+
+
 class LastIngestTest(Base):
     def advanced(self, sources):
         db.meta_set(self.conn, "last_ingest", SENTINEL)

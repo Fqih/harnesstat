@@ -3,6 +3,7 @@ import gc
 import io
 import json
 import re
+import shutil
 import sqlite3
 import types
 import unittest
@@ -276,6 +277,28 @@ class DispatchTest(CliBase):
             self.assertIn(f"{name}", out)
             self.assertIn(mod.locations()[0], out)
         self.assertNotIn("Next:", out)
+
+    def test_fresh_machine_with_no_logs_at_all_gets_the_locations_screen(self):
+        shutil.rmtree(self.tmp / "claude")  # nothing exists anywhere: every source is unused
+        out, err, code = self.go()
+        self.assertEqual((err, code), ("", None))
+        self.assertTrue(out.startswith("No supported logs found. Run a supported CLI, then retry.\n"), out)
+        self.assertNotIn("Not initialized", out)
+        self.assertNotIn("Next:", out)
+        for mod in ingest.SOURCES.values():
+            self.assertIn(mod.locations()[0], out)
+
+    def test_events_and_a_run_where_everything_failed_still_show_the_data(self):
+        self.go()
+
+        def scan(conn):
+            raise OSError("x")
+        with mock.patch.dict(ingest.SOURCES, {"claude": types.SimpleNamespace(scan=scan)}, clear=True):
+            out, _, _ = self.go()
+        lines = out.splitlines()
+        self.assertEqual(lines[1], "partial: claude failed")
+        self.assertIn("requests   1", out)
+        self.assertIn("Next: harnesstat serve", out)
 
     def test_unreadable_database_goes_to_stderr_with_exit_1(self):
         db.db_path().write_bytes(b"this is not a sqlite database" * 40)

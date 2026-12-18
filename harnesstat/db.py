@@ -157,10 +157,12 @@ def record_run(conn, results, now=None):
     """Remember how each source did in one ingest run. results: {tool: 'ok' | 'err' | 'unused'}.
 
     ok:<tool> / err:<tool> hold a UTC timestamp only (an exception message could contain paths).
+    last_run is stamped every time, so "never ran" can be told from "ran and found nothing".
     A missing log folder is 'unused': neither key is kept. last_ingest advances only if at least
     one source succeeded. The caller commits.
     """
     stamp = _stamp(now)
+    meta_set(conn, "last_run", stamp)  # a run that finished, whatever its sources did; never shown outside this module
     for tool, outcome in results.items():
         if outcome == "ok":
             meta_set(conn, f"ok:{tool}", stamp)
@@ -176,6 +178,18 @@ def record_run(conn, results, now=None):
 def last_ingest(conn):
     """UTC ISO8601 of the last run with at least one successful source, or None if never."""
     return meta_get(conn, "last_ingest")
+
+
+def last_run(conn):
+    return meta_get(conn, "last_run")
+
+
+def latest_run_failed_everywhere(conn):
+    """True if the latest run had at least one failing source and no source that succeeded."""
+    run = last_run(conn)
+    if run is None or not failed_tools(conn):
+        return False
+    return conn.execute("SELECT 1 FROM meta WHERE key LIKE 'ok:%' AND value=?", (run,)).fetchone() is None
 
 
 def failed_tools(conn):
