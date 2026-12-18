@@ -3,11 +3,11 @@ import inspect
 import io
 import json
 import os
+import socket
 import tempfile
 import threading
 import unittest
 from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -88,7 +88,7 @@ class CliTest(Isolated):
 
 class ServerTest(Isolated):
     def get(self, handler, path="/api/data?days=0"):
-        srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        srv = server._Server(("127.0.0.1", 0), handler)
         thread = threading.Thread(target=srv.serve_forever, daemon=True)
         thread.start()
         conn = HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
@@ -101,6 +101,14 @@ class ServerTest(Isolated):
             srv.shutdown()
             srv.server_close()
             thread.join(5)
+
+    def test_helper_servers_never_do_a_reverse_dns_lookup(self):
+        """The stdlib ThreadingHTTPServer calls socket.getfqdn on bind, which stalled macOS CI for ~35 s."""
+        handler = server.make_handler(FAKE_PORT, ingest=False)
+        with mock.patch.object(socket, "getfqdn", side_effect=AssertionError("reverse DNS lookup")) as lookup:
+            status, _ = self.get(handler)
+        self.assertEqual(status, 200)
+        lookup.assert_not_called()
 
     def test_api_refreshes_through_run_all_once_per_minute(self):
         with mock.patch.object(server, "run_all", wraps=ingest.run_all) as spy:
@@ -119,7 +127,7 @@ class ServerTest(Isolated):
         spy.assert_not_called()
 
     def test_foreign_host_header_is_rejected(self):
-        srv = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(FAKE_PORT, ingest=False))
+        srv = server._Server(("127.0.0.1", 0), server.make_handler(FAKE_PORT, ingest=False))
         thread = threading.Thread(target=srv.serve_forever, daemon=True)
         thread.start()
         conn = HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
