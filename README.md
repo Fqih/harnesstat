@@ -76,6 +76,8 @@ All four harnesses can run shell commands, so the CLI is the shared interface. `
 | opencode | `~/.local/share/opencode/opencode.db` | in, out, cache, reasoning, cost |
 | agy | `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl` | request count only (token counts are protobuf blobs) |
 
+A tool's top-level folder (or database) that exists but cannot be read is reported as an error, not as zero events. Unreadable subfolders inside it are skipped silently by Python's `rglob`, so that tool can report fewer events without an error.
+
 History is limited to what the tools keep. If a tool prunes old sessions, run `harnesstat ingest` regularly (`--timer`) so the database keeps them.
 
 ## Cost

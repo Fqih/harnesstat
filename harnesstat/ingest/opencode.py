@@ -21,9 +21,10 @@ def locations():
 
 
 def scan(conn):
-    if not db_file().is_file():
+    if not db_file().exists():
         return None
     src = sqlite3.connect(f"{db_file().as_uri()}?mode=ro", uri=True)
+    src.execute("SELECT 1").fetchall()  # a corrupt or unreadable file raises here, so run_all records err
     wm = (conn.execute("SELECT mtime FROM files WHERE path=?", (WATERMARK,)).fetchone() or (0,))[0]
     cur = src.execute(
         "SELECT m.id, m.session_id, m.time_created, m.time_updated, m.data, s.directory "

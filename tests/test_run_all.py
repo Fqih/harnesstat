@@ -186,6 +186,32 @@ class RealSourcesTest(Base):
         with self.env(data="data"):
             self.assertEqual(self.run_all({"opencode": opencode}), {"opencode": "err"})
 
+    @unittest.skipIf(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0), "needs POSIX permissions, not root")
+    def test_permission_denied_root_is_err(self):
+        root = self.tmp / "claude/projects"
+        root.mkdir(parents=True)
+        root.chmod(0)
+        self.addCleanup(root.chmod, 0o700)
+        with self.env(claude="claude"):
+            self.assertEqual(self.run_all({"claude": claude}), {"claude": "err"})
+        self.assertIn("err:claude", self.meta())
+        self.assertNotIn("ok:claude", self.meta())
+
+    def test_wrong_type_root_is_err(self):
+        (self.tmp / "codex").mkdir()
+        (self.tmp / "codex/sessions").write_text("a file, not a directory")
+        with self.env(codex="codex"):
+            self.assertEqual(self.run_all({"codex": codex}), {"codex": "err"})
+
+    def test_wrong_type_database_is_err(self):
+        (self.tmp / "data/opencode/opencode.db").mkdir(parents=True)
+        with self.env(data="data"):
+            self.assertEqual(self.run_all({"opencode": opencode}), {"opencode": "err"})
+
+    def test_missing_database_and_agy_root_are_unused(self):
+        with self.env(data="nope", agy="nope"):
+            self.assertEqual(self.run_all({"opencode": opencode, "agy": agy}), {"opencode": "unused", "agy": "unused"})
+
 
 class NormalizationTest(Base):
     def test_missing_counters_are_stored_as_zero(self):

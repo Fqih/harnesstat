@@ -5,12 +5,30 @@ Each module exposes:
   locations()  where it looks, shortened with ~ (for the terminal empty state only)
   HAS_TOKENS   whether its logs carry token counts; if False, zero token columns mean unknown
 """
+import os
 import sys
 
 from .. import db
 from . import agy, claude, codex, opencode
 
 SOURCES = {"claude": claude, "codex": codex, "opencode": opencode, "agy": agy}
+
+
+def _readable(mod):
+    """False if the source's location does not exist; raises OSError if it exists but cannot be read.
+
+    Only the top-level root is probed. ponytail: unreadable subfolders still pass, because
+    pathlib.rglob skips them silently, so that source reports ok with fewer events. If a user
+    reports it, walk with os.walk(onerror=...) instead of rglob. opencode is probed in its scan.
+    """
+    if not hasattr(mod, "root"):
+        return True
+    try:
+        with os.scandir(mod.root()):
+            pass
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def run_all(conn, quiet=False):
@@ -28,7 +46,7 @@ def run_all(conn, quiet=False):
             # ponytail: per-source transaction is the ceiling. If one parser bug keeps blocking a
             # source, upgrade to commit-per-file so the files before the bad one are kept.
             with conn:  # commits on success, rolls back on any exception, KeyboardInterrupt included
-                n = mod.scan(conn)
+                n = mod.scan(conn) if _readable(mod) else None
         except Exception as exc:  # never KeyboardInterrupt: Ctrl-C must stop the run
             results[name] = "err"
             print(f"{name}: error: {exc}", file=sys.stderr)
