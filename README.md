@@ -32,6 +32,23 @@ Options (pass with `bash -s -- ...`, or run `./install.sh` from a clone):
 
 Upgrading from `ai-usage` (0.1.x)? Running `install.sh` migrates the database, config, timer and agent notes.
 
+
+## Upgrading from 0.3
+
+Pause the ingest timer and back up the SQLite database before running v0.4.0 for the first time. This version migrates the database schema automatically when the database is opened by the first harnesstat command.
+
+1. **Pause the timer.** Linux: `systemctl --user stop harnesstat.timer`. macOS and Windows have no timer yet, so there is nothing to pause.
+2. **Back up the database** before any harnesstat command from the new version. The database is `$HARNESSTAT_DB` if set, else `$XDG_DATA_HOME/harnesstat/usage.db` if set, else `~/.local/share/harnesstat/usage.db`. The same default applies on every OS, so on Windows it is `%USERPROFILE%\.local\share\harnesstat\usage.db`. Write to a new file and never overwrite an older backup:
+
+   ```bash
+   python3 -c "import sqlite3,sys;s=sqlite3.connect(sys.argv[1]);d=sqlite3.connect(sys.argv[2]);s.backup(d);print(d.execute('PRAGMA integrity_check').fetchone()[0]);d.close();s.close()" DB_PATH BACKUP_PATH
+   ```
+
+   It must print `ok`. Anything else: stop and do not upgrade.
+3. **Upgrade** and run harnesstat.
+4. **Re-enable the timer.** Linux: `systemctl --user start harnesstat.timer`.
+
+The migration is additive: one new column (`events.offset_minutes`, filled in for existing rows) and one new table (`meta`). It cannot be cleanly undone. The backup is the only way back to the 0.3 schema.
 ## Use
 
 ```bash
